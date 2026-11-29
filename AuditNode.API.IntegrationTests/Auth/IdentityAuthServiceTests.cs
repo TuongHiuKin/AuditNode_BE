@@ -195,7 +195,8 @@ public sealed class IdentityAuthServiceTests(AuditNodeWebApplicationFactory fact
         provider.GetRequiredService<RoleManager<IdentityRole>>(),
         provider.GetRequiredService<IIdentityTokenIssuer>(),
         provider.GetRequiredService<IRefreshTokenStore>(),
-        provider.GetRequiredService<ISystemAdminMutationLock>());
+        provider.GetRequiredService<ISystemAdminMutationLock>(),
+        provider.GetRequiredService<AuditNode.Infrastructure.Data.AuditDbContext>());
 
     private static UserManager<AppUser> UserManager(IServiceProvider provider) =>
         provider.GetRequiredService<UserManager<AppUser>>();
