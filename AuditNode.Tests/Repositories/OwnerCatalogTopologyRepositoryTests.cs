@@ -111,6 +111,92 @@ public sealed class OwnerCatalogTopologyRepositoryTests
         result.Nodes.Should().NotContain(node => node.Id == hiddenNodeId || node.ReferenceId == hiddenServerId);
     }
 
+    /// <summary>
+    /// A third-party dependency used to be dropped from the map entirely: the query only
+    /// selected rows with an app destination, so a saved external dependency produced no
+    /// connection and no node. Reloading the canvas therefore lost it.
+    /// </summary>
+    [Fact]
+    public async Task DependencyMap_projects_external_destination_as_connection_and_node()
+    {
+        await using var context = CreateContext();
+        var datacenter = new Datacenter { Id = Guid.NewGuid(), OwnerUserId = "owner", Name = "dc", Location = "lab" };
+        var server = new Server
+        {
+            Id = Guid.NewGuid(), OwnerUserId = "owner", DatacenterId = datacenter.Id,
+            Hostname = "app-server", IpAddress = "10.0.0.10", OsType = "Linux",
+            Environment = "Production", Status = "Active"
+        };
+        var application = new AuditNode.Domain.Entities.Application
+        {
+            Id = Guid.NewGuid(), OwnerUserId = "owner", AppCode = "CALLER", AppName = "Caller",
+            OwnerTeam = "core", Risk = "LOW", TechStack = "dotnet"
+        };
+        var mapping = new PortMapping
+        {
+            Id = Guid.NewGuid(), OwnerUserId = "owner", ServerId = server.Id,
+            AppId = application.Id, PortNumber = 8080, Protocol = "HTTP"
+        };
+        var external = new ExternalService
+        {
+            Id = Guid.NewGuid(), OwnerUserId = "owner", Name = "Stripe", Kind = "payment",
+            Provider = "Stripe", Endpoint = "https://api.stripe.com", Protocol = "HTTPS",
+            Port = 443, Environment = "Production"
+        };
+        var dependency = new AppDependency
+        {
+            Id = Guid.NewGuid(), OwnerUserId = "owner", SourceAppId = application.Id,
+            DestAppId = null, DestPortId = null, ExternalServiceId = external.Id,
+            ConnectionType = "HTTPS"
+        };
+        context.AddRange(datacenter, server, application, mapping, external, dependency);
+        await context.SaveChangesAsync();
+
+        var access = new OwnerGraphAccessDto(
+            "owner",
+            LabelEffectivePermission.Owner,
+            new HashSet<Guid> { server.Id },
+            new HashSet<Guid> { application.Id },
+            new HashSet<Guid> { server.Id },
+            new HashSet<Guid> { application.Id });
+
+        var result = await Repository(context, "owner", access).GetDependencyMapAsync(ownerUserId: "owner");
+
+        result.Connections.Should().ContainSingle(connection =>
+            connection.ExternalServiceId == external.Id &&
+            connection.TargetAppId == null &&
+            connection.DestinationPortMappingId == null &&
+            connection.SourceAppId == application.Id);
+        result.ExternalServices.Should().ContainSingle(service =>
+            service.Id == external.Id &&
+            service.Name == "Stripe" &&
+            service.Kind == "payment" &&
+            service.Port == 443 &&
+            service.DependentApplicationCount == 1);
+    }
+
+    [Fact]
+    public async Task DependencyMap_omits_external_services_no_readable_dependency_points_at()
+    {
+        await using var context = CreateContext();
+        var external = new ExternalService
+        {
+            Id = Guid.NewGuid(), OwnerUserId = "owner", Name = "Unused", Kind = "api",
+            Protocol = "HTTPS", Environment = "Production"
+        };
+        context.Add(external);
+        await context.SaveChangesAsync();
+
+        var access = new OwnerGraphAccessDto(
+            "owner", LabelEffectivePermission.Owner,
+            new HashSet<Guid>(), new HashSet<Guid>(), new HashSet<Guid>(), new HashSet<Guid>());
+
+        var result = await Repository(context, "owner", access).GetDependencyMapAsync(ownerUserId: "owner");
+
+        result.ExternalServices.Should().BeEmpty();
+        result.Connections.Should().BeEmpty();
+    }
+
     private static TopologyRepository Repository(
         AuditDbContext context,
         string userId,

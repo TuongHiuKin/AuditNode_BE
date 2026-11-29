@@ -705,7 +705,10 @@ public class TopologyRepository : ITopologyRepository
 
         var servers = await serverQuery.ToListAsync();
 
-        var connections = await _context.AppDependencies.IgnoreQueryFilters()
+        // A dependency has exactly one destination. Internal rows carry the app/port pair;
+        // external rows carry only ExternalServiceId, so they must be queried separately
+        // and their ports are intentionally null rather than defaulted to Guid.Empty.
+        var internalConnections = await _context.AppDependencies.IgnoreQueryFilters()
             .AsNoTracking()
             .Where(ad => ad.OwnerUserId == scope.OwnerUserId &&
                          ad.DestAppId != null && ad.DestPortId != null &&
@@ -722,6 +725,48 @@ public class TopologyRepository : ITopologyRepository
             })
             .ToListAsync();
 
+        var externalConnections = await _context.AppDependencies.IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(ad => ad.OwnerUserId == scope.OwnerUserId &&
+                         ad.ExternalServiceId != null &&
+                         allowedApps.Contains(ad.SourceAppId))
+            .Select(ad => new ConnectionDto
+            {
+                Id = ad.Id,
+                SourceAppId = ad.SourceAppId,
+                TargetAppId = null,
+                DestinationPortMappingId = null,
+                DestinationServerId = null,
+                ExternalServiceId = ad.ExternalServiceId!.Value,
+                ConnectionType = ad.ConnectionType
+            })
+            .ToListAsync();
+
+        var connections = internalConnections.Concat(externalConnections).ToList();
+
+        var externalServiceIds = externalConnections
+            .Select(connection => connection.ExternalServiceId!.Value)
+            .Distinct()
+            .ToArray();
+        var externalServices = externalServiceIds.Length == 0
+            ? new List<ExternalServiceNodeDto>()
+            : await _context.ExternalServices.IgnoreQueryFilters().AsNoTracking()
+                .Where(service => service.OwnerUserId == scope.OwnerUserId &&
+                                  externalServiceIds.Contains(service.Id))
+                .Select(service => new ExternalServiceNodeDto(
+                    service.Id,
+                    service.Name,
+                    service.Kind,
+                    service.Provider,
+                    service.Endpoint,
+                    service.Protocol,
+                    service.Port,
+                    service.Environment,
+                    _context.AppDependencies.IgnoreQueryFilters()
+                        .Count(ad => ad.OwnerUserId == scope.OwnerUserId &&
+                                     ad.ExternalServiceId == service.Id)))
+                .ToListAsync();
+
         var sourceAppIds = connections.Select(connection => connection.SourceAppId).Distinct().ToArray();
         var sourceDeploymentServers = await _context.PortMappings.IgnoreQueryFilters().AsNoTracking()
             .Where(mapping => mapping.OwnerUserId == scope.OwnerUserId &&
@@ -734,9 +779,19 @@ public class TopologyRepository : ITopologyRepository
             .ToDictionary(group => group.Key, group => group.OrderBy(mapping => mapping.Id).First().ServerId);
         foreach (var connection in connections)
         {
+            // An external destination is always editable by the source's owner: there is no
+            // separate destination deployment to check, and the API validates ownership on sync.
+            if (connection.ExternalServiceId is not null)
+            {
+                connection.CanEdit =
+                    scope.EditableApplicationIds.Contains(connection.SourceAppId) &&
+                    selectedSourceServerByApp.ContainsKey(connection.SourceAppId);
+                continue;
+            }
+
             connection.CanEdit = scope.EditableApplicationIds.Contains(connection.SourceAppId) &&
-                                 scope.EditableApplicationIds.Contains(connection.TargetAppId) &&
-                                 scope.EditableServerIds.Contains(connection.DestinationServerId) &&
+                                 scope.EditableApplicationIds.Contains(connection.TargetAppId!.Value) &&
+                                 scope.EditableServerIds.Contains(connection.DestinationServerId!.Value) &&
                                  selectedSourceServerByApp.TryGetValue(connection.SourceAppId, out var sourceServerId) &&
                                  scope.EditableServerIds.Contains(sourceServerId);
         }
@@ -746,12 +801,24 @@ public class TopologyRepository : ITopologyRepository
         {
             foreach (var connection in connections)
             {
+                // External destinations are owner-scoped rows already filtered above, so they
+                // cannot leak another user's infrastructure and need no restriction pass.
+                if (connection.ExternalServiceId is not null) continue;
+
                 var sourceVisible = allowedApps.Contains(connection.SourceAppId);
-                var targetVisible = allowedApps.Contains(connection.TargetAppId) && allowedServers.Contains(connection.DestinationServerId);
+                var targetVisible = allowedApps.Contains(connection.TargetAppId!.Value) &&
+                                    allowedServers.Contains(connection.DestinationServerId!.Value);
                 if (sourceVisible && targetVisible) continue;
                 var salt = $"{_currentUser.UserId}:{scope.OwnerUserId}";
                 if (!sourceVisible) { var opaque = OpaqueId(salt, connection.SourceAppId); restrictedNodes.TryAdd(opaque, new(opaque)); connection.SourceAppId = opaque; }
-                if (!targetVisible) { var opaque = OpaqueId(salt, connection.TargetAppId); restrictedNodes.TryAdd(opaque, new(opaque)); connection.TargetAppId = opaque; connection.DestinationServerId = OpaqueId(salt, connection.DestinationServerId); connection.DestinationPortMappingId = OpaqueId(salt, connection.DestinationPortMappingId); }
+                if (!targetVisible)
+                {
+                    var opaqueApp = OpaqueId(salt, connection.TargetAppId!.Value);
+                    restrictedNodes.TryAdd(opaqueApp, new(opaqueApp));
+                    connection.TargetAppId = opaqueApp;
+                    connection.DestinationServerId = OpaqueId(salt, connection.DestinationServerId!.Value);
+                    connection.DestinationPortMappingId = OpaqueId(salt, connection.DestinationPortMappingId!.Value);
+                }
                 connection.Id = OpaqueId(salt, connection.Id);
                 connection.ConnectionType = "Restricted";
                 connection.IsRestricted = true;
@@ -786,6 +853,7 @@ public class TopologyRepository : ITopologyRepository
                 }).ToList()
             }).ToList(),
             Connections = connections,
+            ExternalServices = externalServices,
             RestrictedNodes = restrictedNodes.Values.ToList()
         };
     }

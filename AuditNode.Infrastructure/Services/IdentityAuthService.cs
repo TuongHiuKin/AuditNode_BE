@@ -4,6 +4,7 @@ using AuditNode.Application.Interfaces;
 using AuditNode.Domain.Entities;
 using AuditNode.Infrastructure.Identity;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 
 namespace AuditNode.Infrastructure.Services;
 
@@ -19,7 +20,8 @@ public sealed class IdentityAuthService(
     RoleManager<IdentityRole> roles,
     IIdentityTokenIssuer tokens,
     IRefreshTokenStore refreshTokens,
-    ISystemAdminMutationLock systemAdminLock) : IIdentityAuthService, IIdentityAdminService
+    ISystemAdminMutationLock systemAdminLock,
+    AuditNode.Infrastructure.Data.AuditDbContext dbContext) : IIdentityAuthService, IIdentityAdminService
 {
     public const string SystemAdminRole = "SystemAdmin";
 
@@ -175,6 +177,27 @@ public sealed class IdentityAuthService(
 
             if (!mutation.Succeeded)
                 throw new IdentityInvariantViolationException();
+        }, cancellationToken);
+
+    public async Task DeleteUserAsync(string userId, CancellationToken cancellationToken = default) =>
+        await systemAdminLock.ExecuteAsync(async _ =>
+        {
+            var user = await users.FindByIdAsync(userId) ?? throw new IdentityAuthenticationException();
+            var isAdmin = await users.IsInRoleAsync(user, SystemAdminRole);
+            if (isAdmin) await EnsureRemainingEnabledAdminAsync(user);
+
+            // Catalog rows carry owner_user_id with no foreign key to the identity table, so an
+            // unconditional delete would leave servers, applications and dependencies pointing at
+            // an account that no longer exists. Refuse while any owned row remains.
+            var ownsCatalog =
+                await dbContext.Servers.IgnoreQueryFilters().AnyAsync(row => row.OwnerUserId == userId, cancellationToken) ||
+                await dbContext.Applications.IgnoreQueryFilters().AnyAsync(row => row.OwnerUserId == userId, cancellationToken) ||
+                await dbContext.ExternalServices.IgnoreQueryFilters().AnyAsync(row => row.OwnerUserId == userId, cancellationToken) ||
+                await dbContext.Labels.IgnoreQueryFilters().AnyAsync(row => row.OwnerUserId == userId, cancellationToken);
+            if (ownsCatalog) throw new IdentityConflictException();
+
+            var mutation = await users.DeleteAsync(user);
+            if (!mutation.Succeeded) throw new IdentityInvariantViolationException();
         }, cancellationToken);
 
     public async Task<IdentityAdminUserDto?> GetUserAsync(string userId, CancellationToken cancellationToken = default)

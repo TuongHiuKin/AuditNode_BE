@@ -72,6 +72,27 @@ public sealed class AdminUsersController(IIdentityAdminService identities, ILogg
         catch (IdentityUpstreamUnavailableException exception) { logger.LogWarning(exception, "Identity administration upstream unavailable."); return StatusCode(503, new { error = "Identity administration is unavailable." }); }
     }
 
+    [HttpDelete("{id}")]
+    public async Task<IActionResult> Delete(string id, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return BadRequest();
+        using var auditScope = BeginMutationScope(id, "delete_identity");
+        try
+        {
+            await identities.DeleteUserAsync(id, cancellationToken);
+            logger.LogInformation("Identity administration deletion completed.");
+            return NoContent();
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { logger.LogWarning("Identity administration request canceled; destructive mutations complete safety verification before cancellation propagates."); throw; }
+        catch (IdentityAuthenticationException) { return NotFound(); }
+        catch (IdentityConflictException exception) { logger.LogWarning(exception, "Identity deletion rejected because the account still owns catalog data."); return Conflict(new { error = "This user still owns catalog data. Delete or transfer it first, or lock the account instead." }); }
+        catch (IdentityProtectedException exception) { logger.LogWarning(exception, "Protected identity mutation rejected."); return Conflict(new { error = "The emergency SystemAdmin cannot be modified through AuditNode." }); }
+        catch (IdentityMutationLockUnavailableException exception) { return MutationUnavailable(exception, "Identity administration is busy. Retry later."); }
+        catch (IdentityInvariantViolationException exception) { logger.LogCritical(exception, "Identity administration mutation required recovery."); return StatusCode(503, new { error = "Identity administration could not verify the SystemAdmin safety invariant." }); }
+        catch (IdentityConfigurationException exception) { logger.LogError(exception, "Identity administration configuration failure."); return StatusCode(500, new { error = "Identity administration is not configured correctly." }); }
+        catch (IdentityUpstreamUnavailableException exception) { logger.LogWarning(exception, "Identity administration upstream unavailable."); return StatusCode(503, new { error = "Identity administration is unavailable." }); }
+    }
+
     private IDisposable? BeginMutationScope(string targetUserId, string action) => logger.BeginScope(
         new Dictionary<string, object?>
         {
