@@ -30,7 +30,35 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ICurrentUserService, CurrentUserService>();
 builder.Services.AddSingleton(TimeProvider.System);
-builder.Services.AddDataProtection();
+
+// The key ring must outlive the process: it decrypts the pagination cursor, so a fresh
+// ring after a restart invalidates every cursor a client is holding. Persisting to a
+// mounted volume also lets several instances agree on the same keys.
+var dataProtectionOptions = builder.Configuration
+    .GetSection(KeyRingOptions.SectionName)
+    .Get<KeyRingOptions>() ?? new KeyRingOptions();
+if (!dataProtectionOptions.IsValid())
+    throw new InvalidOperationException(
+        "DataProtection:KeysPath and DataProtection:ApplicationName must both be configured.");
+// Fail fast with an actionable message instead of an opaque "Access to the path is denied"
+// from deep inside Data Protection.
+try
+{
+    Directory.CreateDirectory(dataProtectionOptions.KeysPath);
+}
+catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+{
+    throw new InvalidOperationException(
+        $"DataProtection:KeysPath '{dataProtectionOptions.KeysPath}' is not writable. " +
+        "Point it at a mounted volume inside a container, or a writable directory on this host.",
+        exception);
+}
+
+builder.Services
+    .AddDataProtection()
+    .SetApplicationName(dataProtectionOptions.ApplicationName)
+    .PersistKeysToFileSystem(new DirectoryInfo(dataProtectionOptions.KeysPath));
+
 builder.Services.AddOpenApi("v1", options =>
 {
     options.AddDocumentTransformer((document, context, cancellationToken) =>
