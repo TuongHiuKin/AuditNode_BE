@@ -94,11 +94,20 @@ Topology application nodes use `PortMappingId` as stable node identity and also 
 | POST | `/api/v1/admin/users` | SystemAdmin | Creates a managed identity; returns 201 |
 | PUT | `/api/v1/admin/users/{id}/status` | SystemAdmin | Locks or activates an account |
 | PUT | `/api/v1/admin/users/{id}/roles` | SystemAdmin | Grants or revokes `SystemAdmin` |
+| DELETE | `/api/v1/admin/users/{id}` | SystemAdmin | Deletes the identity; **refused with 409 while the account still owns catalog rows** |
 | GET | `/api/v1/admin/users/{ownerUserId}/catalog` | SystemAdmin | **Read-only** snapshot of another user's servers, applications, external services, dependencies, and labels |
 | GET/POST | `/api/v1/admin/users/{ownerUserId}/grants?labelId={labelId}` | SystemAdmin | Lists or creates Viewer/Editor grants on that user's behalf |
 | PUT/DELETE | `/api/v1/admin/users/{ownerUserId}/grants/{grantId}?labelId={labelId}` | SystemAdmin | Changes or revokes a grant; optimistic version conflicts return 409 |
 
 The catalog route declares **only `[HttpGet]`**. There is no write verb on it, and an integration test asserts that POST, PUT, and DELETE cannot change a single row. An administrator can therefore see what a user recorded and repair that user's sharing, without ever gaining a path to modify the user's catalog data. A non-administrator receives 403 on every route above.
+
+#### Deleting an account: refuse, never cascade
+
+`DELETE /api/v1/admin/users/{id}` deletes an identity but **refuses with 409 whenever that account still owns servers, applications, external services, or labels**. The message tells the administrator what to do instead: remove or transfer the catalog data first, or lock the account.
+
+This is a deliberate policy, not an unfinished feature. Catalog rows carry `owner_user_id` with no foreign key to the identity table, so a cascade delete would either silently destroy infrastructure records nobody asked to lose, or leave rows pointing at an account that no longer exists. An alternative — reassigning every owned row to the acting administrator — shifts real ownership as a side effect of a cleanup action, which is its own kind of surprise. Refusing keeps the decision with the person who has the context, and dropping the ownership scope would be a schema change with its own migration, not a convenience flag.
+
+A companion rule protects the system from locking itself out: the last enabled `SystemAdmin` cannot be deleted or demoted, and the emergency bootstrap account cannot be modified through AuditNode at all.
 
 ### Inventory import, export, and errors
 
