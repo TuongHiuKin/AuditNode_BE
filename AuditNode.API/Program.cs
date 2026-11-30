@@ -40,7 +40,20 @@ var dataProtectionOptions = builder.Configuration
 if (!dataProtectionOptions.IsValid())
     throw new InvalidOperationException(
         "DataProtection:KeysPath and DataProtection:ApplicationName must both be configured.");
-Directory.CreateDirectory(dataProtectionOptions.KeysPath);
+// Fail fast with an actionable message instead of an opaque "Access to the path is denied"
+// from deep inside Data Protection.
+try
+{
+    Directory.CreateDirectory(dataProtectionOptions.KeysPath);
+}
+catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+{
+    throw new InvalidOperationException(
+        $"DataProtection:KeysPath '{dataProtectionOptions.KeysPath}' is not writable. " +
+        "Point it at a mounted volume inside a container, or a writable directory on this host.",
+        exception);
+}
+
 builder.Services
     .AddDataProtection()
     .SetApplicationName(dataProtectionOptions.ApplicationName)

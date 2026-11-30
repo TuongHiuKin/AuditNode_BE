@@ -14,9 +14,11 @@ public sealed class KeyRingOptions
 
     /// <summary>
     /// Directory holding the key ring. Must be a mounted volume in a container so it
-    /// outlives the process.
+    /// outlives the process. The default is intentionally a relative path: an absolute
+    /// container path such as /var/auditnode/keys fails on a host or CI runner that cannot
+    /// create directories under /var.
     /// </summary>
-    public string KeysPath { get; set; } = "/var/auditnode/keys";
+    public string KeysPath { get; set; } = "data-protection-keys";
 
     /// <summary>
     /// Application name scopes the keys. All instances that must read each other's
