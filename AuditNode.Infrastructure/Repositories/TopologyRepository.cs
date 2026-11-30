@@ -752,7 +752,13 @@ public class TopologyRepository : ITopologyRepository
             ? new List<ExternalServiceNodeDto>()
             : await _context.ExternalServices.IgnoreQueryFilters().AsNoTracking()
                 .Where(service => service.OwnerUserId == scope.OwnerUserId &&
-                                  externalServiceIds.Contains(service.Id))
+                                  externalServiceIds.Contains(service.Id) &&
+                                  // A third-party service belongs to an environment just like a
+                                  // server does. Without this the canvas kept showing a Staging
+                                  // service after the operator filtered to Production, which is
+                                  // the one filter that carries meaning for an external system:
+                                  // datacenter and labels describe our own infrastructure.
+                                  (string.IsNullOrWhiteSpace(environment) || service.Environment == environment))
                 .Select(service => new ExternalServiceNodeDto(
                     service.Id,
                     service.Name,

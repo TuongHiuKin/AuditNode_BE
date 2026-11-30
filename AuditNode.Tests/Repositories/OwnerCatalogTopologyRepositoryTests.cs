@@ -197,6 +197,80 @@ public sealed class OwnerCatalogTopologyRepositoryTests
         result.Connections.Should().BeEmpty();
     }
 
+    /// <summary>
+    /// The environment filter used to reach servers only. An operator narrowing the canvas to
+    /// Production still saw a Staging third-party service, so the map contradicted the filter
+    /// in the toolbar. Datacenter and labels stay unfiltered on purpose: they describe our own
+    /// infrastructure, not a system we merely call out to.
+    /// </summary>
+    [Fact]
+    public async Task DependencyMap_filters_external_services_by_environment()
+    {
+        await using var context = CreateContext();
+        var datacenter = new Datacenter { Id = Guid.NewGuid(), OwnerUserId = "owner", Name = "dc", Location = "lab" };
+        var server = new Server
+        {
+            Id = Guid.NewGuid(), OwnerUserId = "owner", DatacenterId = datacenter.Id,
+            Hostname = "app-server", IpAddress = "10.0.0.10", OsType = "Linux",
+            Environment = "Production", Status = "Active"
+        };
+        var application = new AuditNode.Domain.Entities.Application
+        {
+            Id = Guid.NewGuid(), OwnerUserId = "owner", AppCode = "CALLER", AppName = "Caller",
+            OwnerTeam = "core", Risk = "LOW", TechStack = "dotnet"
+        };
+        var mapping = new PortMapping
+        {
+            Id = Guid.NewGuid(), OwnerUserId = "owner", ServerId = server.Id,
+            AppId = application.Id, PortNumber = 8080, Protocol = "HTTP"
+        };
+        var productionService = new ExternalService
+        {
+            Id = Guid.NewGuid(), OwnerUserId = "owner", Name = "Stripe", Kind = "payment",
+            Protocol = "HTTPS", Port = 443, Environment = "Production"
+        };
+        var stagingService = new ExternalService
+        {
+            Id = Guid.NewGuid(), OwnerUserId = "owner", Name = "Sandbox", Kind = "payment",
+            Protocol = "HTTPS", Port = 443, Environment = "Staging"
+        };
+        context.AddRange(
+            datacenter, server, application, mapping, productionService, stagingService,
+            new AppDependency
+            {
+                Id = Guid.NewGuid(), OwnerUserId = "owner", SourceAppId = application.Id,
+                DestAppId = null, DestPortId = null, ExternalServiceId = productionService.Id,
+                ConnectionType = "HTTPS"
+            },
+            new AppDependency
+            {
+                Id = Guid.NewGuid(), OwnerUserId = "owner", SourceAppId = application.Id,
+                DestAppId = null, DestPortId = null, ExternalServiceId = stagingService.Id,
+                ConnectionType = "HTTPS"
+            });
+        await context.SaveChangesAsync();
+
+        var access = new OwnerGraphAccessDto(
+            "owner",
+            LabelEffectivePermission.Owner,
+            new HashSet<Guid> { server.Id },
+            new HashSet<Guid> { application.Id },
+            new HashSet<Guid> { server.Id },
+            new HashSet<Guid> { application.Id });
+        var repository = Repository(context, "owner", access);
+
+        var unfiltered = await repository.GetDependencyMapAsync(ownerUserId: "owner");
+        unfiltered.ExternalServices.Should().HaveCount(2, "no filter must show every external service reachable from the catalog");
+
+        var production = await repository.GetDependencyMapAsync(environment: "Production", ownerUserId: "owner");
+        production.ExternalServices.Should().ContainSingle(service => service.Name == "Stripe");
+        production.ExternalServices.Should().NotContain(service => service.Name == "Sandbox");
+
+        var staging = await repository.GetDependencyMapAsync(environment: "Staging", ownerUserId: "owner");
+        staging.ExternalServices.Should().ContainSingle(service => service.Name == "Sandbox");
+        staging.ExternalServices.Should().NotContain(service => service.Name == "Stripe");
+    }
+
     private static TopologyRepository Repository(
         AuditDbContext context,
         string userId,
