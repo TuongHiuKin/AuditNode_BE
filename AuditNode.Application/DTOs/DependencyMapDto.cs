@@ -21,7 +21,7 @@ public sealed record ExternalServiceNodeDto(
     string Kind,
     string? Provider,
     string? Endpoint,
-    string Protocol,
+    string? Protocol,
     int? Port,
     string Environment,
     int DependentApplicationCount);
