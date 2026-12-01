@@ -26,7 +26,8 @@ public sealed class JwtAuthenticationTests(AuditNodeWebApplicationFactory factor
     [Fact]
     public async Task Protected_route_with_valid_api_token_returns_ok()
     {
-        using var client = ClientWith(factory.Tokens.CreateToken());
+        var subject = UniqueSubject("jwt-me");
+        using var client = ClientWith(await factory.CreateTokenAsync(subject));
 
         var response = await client.GetAsync("/api/v1/auth/me");
 
@@ -68,9 +69,10 @@ public sealed class JwtAuthenticationTests(AuditNodeWebApplicationFactory factor
     [Fact]
     public async Task SystemAdmin_route_without_the_role_returns_forbidden()
     {
-        // Authorisation now comes from role claims on the locally signed token, so a
-        // valid token that lacks SystemAdmin must still be refused.
-        using var client = ClientWith(factory.Tokens.CreateToken(systemAdmin: false));
+        // The policy reads roles from the store, so this caller must exist but must not hold
+        // SystemAdmin. A token carrying the claim alone is no longer enough.
+        var subject = UniqueSubject("jwt-nonadmin");
+        using var client = ClientWith(await factory.CreateTokenAsync(subject, systemAdmin: false));
 
         var response = await client.GetAsync("/api/v1/admin/users");
 
@@ -80,7 +82,8 @@ public sealed class JwtAuthenticationTests(AuditNodeWebApplicationFactory factor
     [Fact]
     public async Task SystemAdmin_route_with_the_role_returns_ok()
     {
-        using var client = ClientWith(factory.Tokens.CreateToken(systemAdmin: true));
+        var subject = UniqueSubject("jwt-admin");
+        using var client = ClientWith(await factory.CreateTokenAsync(subject, systemAdmin: true));
 
         var response = await client.GetAsync("/api/v1/admin/users");
 
@@ -127,4 +130,10 @@ public sealed class JwtAuthenticationTests(AuditNodeWebApplicationFactory factor
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         return client;
     }
+
+    /// <summary>
+    /// Identity ids are the account key, so two tests must never share one: a stamp rotation in
+    /// one test would otherwise invalidate the other's token.
+    /// </summary>
+    private static string UniqueSubject(string prefix) => $"{prefix}-{Guid.NewGuid():N}";
 }

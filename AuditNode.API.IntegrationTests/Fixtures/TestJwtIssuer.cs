@@ -25,7 +25,9 @@ public sealed class TestJwtIssuer : IDisposable
         string? authorizedParty = null,
         string issuer = Issuer,
         DateTime? expires = null,
-        bool systemAdmin = false)
+        bool systemAdmin = false,
+        Guid? sessionId = null,
+        string? securityStamp = null)
     {
         var now = DateTime.UtcNow;
         var claims = new List<Claim>
@@ -35,6 +37,12 @@ public sealed class TestJwtIssuer : IDisposable
             new(ClaimTypes.Name, subject),
             new(JwtRegisteredClaimNames.UniqueName, subject),
         };
+
+        // The API rejects any token without a session binding, so a token built here is only
+        // accepted when the caller also created real rows. Negative tests deliberately leave
+        // these unset or point them at something that does not exist.
+        if (sessionId is not null) claims.Add(new Claim("sid", sessionId.Value.ToString()));
+        if (securityStamp is not null) claims.Add(new Claim("sst", securityStamp));
 
         if (systemAdmin)
             claims.Add(new Claim(ClaimTypes.Role, "SystemAdmin"));

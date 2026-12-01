@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using AuditNode.API.IntegrationTests.Fixtures;
@@ -21,7 +21,7 @@ public sealed class AdminCatalogBoundaryTests(AuditNodeWebApplicationFactory fac
     public async Task A_system_admin_reads_another_users_catalog()
     {
         var ownerId = await SeedOwnerCatalogAsync("boundary-read");
-        using var client = AdminClient();
+        using var client = await AdminClientAsync();
 
         var response = await client.GetAsync($"/api/v1/admin/users/{ownerId}/catalog");
 
@@ -38,7 +38,7 @@ public sealed class AdminCatalogBoundaryTests(AuditNodeWebApplicationFactory fac
     public async Task A_normal_user_cannot_read_another_users_catalog()
     {
         var ownerId = await SeedOwnerCatalogAsync("boundary-denied");
-        using var client = Client(factory.Tokens.CreateToken(subject: "ordinary-user"));
+        using var client = Client(await factory.CreateTokenAsync($"boundary-denied-{Guid.NewGuid():N}", systemAdmin: false));
 
         var response = await client.GetAsync($"/api/v1/admin/users/{ownerId}/catalog");
 
@@ -49,7 +49,7 @@ public sealed class AdminCatalogBoundaryTests(AuditNodeWebApplicationFactory fac
     public async Task There_is_no_write_endpoint_under_the_admin_catalog_route()
     {
         var ownerId = await SeedOwnerCatalogAsync("boundary-write");
-        using var client = AdminClient();
+        using var client = await AdminClientAsync();
 
         // The route is read-only by design: every write verb must be rejected or unrouted.
         var post = await client.PostAsJsonAsync($"/api/v1/admin/users/{ownerId}/catalog", new { hostname = "hacked" });
@@ -73,15 +73,19 @@ public sealed class AdminCatalogBoundaryTests(AuditNodeWebApplicationFactory fac
     [Fact]
     public async Task A_missing_user_returns_not_found()
     {
-        using var client = AdminClient();
+        using var client = await AdminClientAsync();
 
         var response = await client.GetAsync($"/api/v1/admin/users/{Guid.NewGuid():N}/catalog");
 
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
-    private HttpClient AdminClient() =>
-        Client(factory.Tokens.CreateToken(subject: "admin-user", systemAdmin: true));
+    /// <summary>
+    /// The admin identity is created once per factory and reused, so the refresh-token family
+    /// stays stable across the tests in this class.
+    /// </summary>
+    private async Task<HttpClient> AdminClientAsync() =>
+        Client(await factory.CreateTokenAsync("boundary-admin", systemAdmin: true));
 
     private HttpClient Client(string token)
     {

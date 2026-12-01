@@ -110,6 +110,7 @@ public class AuditDbContext(DbContextOptions<AuditDbContext> options)
             entity.ToTable("refresh_tokens");
             entity.HasKey(token => token.Id);
             entity.Property(token => token.Id).HasColumnName("id");
+            entity.Property(token => token.FamilyId).HasColumnName("family_id").IsRequired();
             entity.Property(token => token.UserId).HasColumnName("user_id").HasMaxLength(100).IsRequired();
             entity.Property(token => token.TokenHash).HasColumnName("token_hash").HasMaxLength(64).IsRequired();
             entity.Property(token => token.CreatedAt).HasColumnName("created_at").IsRequired();
@@ -118,6 +119,9 @@ public class AuditDbContext(DbContextOptions<AuditDbContext> options)
             entity.Property(token => token.ReplacedByTokenHash).HasColumnName("replaced_by_token_hash").HasMaxLength(64);
             entity.HasIndex(token => token.TokenHash).IsUnique();
             entity.HasIndex(token => new { token.UserId, token.RevokedAt, token.ExpiresAt });
+            // Session revocation looks up by family, so the family and its liveness are indexed
+            // together rather than forcing a scan per authenticated request.
+            entity.HasIndex(token => new { token.FamilyId, token.RevokedAt });
         });
 
         modelBuilder.Entity<Datacenter>(entity =>

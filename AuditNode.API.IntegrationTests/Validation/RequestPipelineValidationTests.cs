@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
@@ -14,7 +14,7 @@ public sealed class RequestPipelineValidationTests(AuditNodeWebApplicationFactor
     [Fact]
     public async Task Malformed_json_returns_problem_details_with_correlation_id()
     {
-        using var client = AuthorizedClient();
+        using var client = await AuthorizedClientAsync();
         using var content = new StringContent("{not-json", Encoding.UTF8, "application/json");
 
         var response = await client.PostAsync("/api/v1/servers", content);
@@ -29,7 +29,7 @@ public sealed class RequestPipelineValidationTests(AuditNodeWebApplicationFactor
     [Fact]
     public async Task Invalid_server_model_returns_bad_request_before_application_service()
     {
-        using var client = AuthorizedClient();
+        using var client = await AuthorizedClientAsync();
         using var content = new StringContent("{}", Encoding.UTF8, "application/json");
 
         var response = await client.PostAsync("/api/v1/servers", content);
@@ -40,7 +40,7 @@ public sealed class RequestPipelineValidationTests(AuditNodeWebApplicationFactor
     [Fact]
     public async Task Multipart_import_without_file_returns_bad_request()
     {
-        using var client = AuthorizedClient();
+        using var client = await AuthorizedClientAsync();
         using var content = new MultipartFormDataContent();
 
         var response = await client.PostAsync("/api/v1/inventory/import", content);
@@ -48,11 +48,11 @@ public sealed class RequestPipelineValidationTests(AuditNodeWebApplicationFactor
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 
-    private HttpClient AuthorizedClient()
+    private async Task<HttpClient> AuthorizedClientAsync()
     {
         var client = factory.CreateHttpsClient();
         client.DefaultRequestHeaders.Authorization =
-            new AuthenticationHeaderValue("Bearer", factory.Tokens.CreateToken());
+            new AuthenticationHeaderValue("Bearer", await factory.CreateTokenAsync($"validation-{Guid.NewGuid():N}"));
         return client;
     }
 }
