@@ -26,6 +26,11 @@ build_output/
 *.log
 TestResults/
 
+# ASP.NET Core Data Protection key ring. These XML files are private keys: committing them
+# would publish the material that encrypts the catalog cursor, and history would keep them
+# even after a later delete. Created by the default DataProtection:KeysPath.
+data-protection-keys/
+
 # ==============================================================================
 # OS & IDE METADATA
 # ==============================================================================
