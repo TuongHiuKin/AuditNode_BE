@@ -57,8 +57,9 @@ public static class AuthenticatedIdentity
                     string.Join("; ", created.Errors.Select(error => error.Code)));
         }
 
-        // LockoutEnd is how an account is disabled today; clear it so a previous test cannot
-        // leave this identity permanently locked.
+        // Clear both kinds of block so a previous test cannot leak into this one: the
+        // administrative flag and the failed-attempt counter.
+        user.IsDisabled = false;
         user.LockoutEnd = null;
         user.AccessFailedCount = 0;
         if (string.IsNullOrEmpty(user.SecurityStamp)) await users.UpdateSecurityStampAsync(user);
@@ -107,7 +108,11 @@ public static class AuthenticatedIdentity
 
         var user = await users.FindByIdAsync(subject)
             ?? throw new InvalidOperationException($"No identity '{subject}'.");
-        user.LockoutEnd = DateTimeOffset.UtcNow.AddYears(100);
+
+        // Mirrors what SetEnabledAsync does: the flag and the stamp move together, which is what
+        // makes an already-issued token stop working instead of surviving until it expires.
+        user.IsDisabled = true;
+        await users.UpdateSecurityStampAsync(user);
         await users.UpdateAsync(user);
     }
 

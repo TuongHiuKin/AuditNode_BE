@@ -34,13 +34,22 @@ public sealed class AuthController : ControllerBase
 
         try
         {
-            var tokens = await _identityAuthService.LoginAsync(request, cancellationToken);
+            // The address travels with the attempt: throttling is per (address, username), not
+            // per account, so a stranger cannot lock the real user out.
+            var clientAddress = HttpContext.Connection.RemoteIpAddress?.ToString();
+            var tokens = await _identityAuthService.LoginAsync(request, clientAddress, cancellationToken);
             SetRefreshCookie(tokens.RefreshToken, tokens.RefreshExpiresIn);
             return Ok(new AuthenticationResponseDto
             {
                 AccessToken = tokens.AccessToken,
                 ExpiresIn = tokens.ExpiresIn
             });
+        }
+        catch (IdentityThrottledException exception)
+        {
+            Response.Headers.RetryAfter = ((int)Math.Ceiling(exception.RetryAfter.TotalSeconds)).ToString();
+            return StatusCode(StatusCodes.Status429TooManyRequests,
+                new { error = "Too many failed sign-in attempts. Try again later." });
         }
         catch (IdentityAuthenticationException)
         {

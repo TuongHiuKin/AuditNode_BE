@@ -48,6 +48,21 @@ public sealed class IdentityUpstreamUnavailableException : Exception
     public IdentityUpstreamUnavailableException() : base("Identity service is unavailable.") { }
 }
 
+/// <summary>
+/// Too many failed attempts for this (address, username) pair. Carries the wait so the response can
+/// say when to try again instead of a bare refusal.
+/// </summary>
+public sealed class IdentityThrottledException : Exception
+{
+    public IdentityThrottledException(TimeSpan retryAfter)
+        : base("Too many failed sign-in attempts.")
+    {
+        RetryAfter = retryAfter < TimeSpan.Zero ? TimeSpan.Zero : retryAfter;
+    }
+
+    public TimeSpan RetryAfter { get; }
+}
+
 public sealed class IdentityMutationLockUnavailableException : Exception
 {
     public IdentityMutationLockUnavailableException() : base("Identity administration is busy.") { }

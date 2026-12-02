@@ -4,6 +4,7 @@ using AuditNode.Domain.Entities;
 using AuditNode.Infrastructure.Identity;
 using AuditNode.Infrastructure.Data;
 using AuditNode.Infrastructure.Repositories;
+using AuditNode.Infrastructure.Security;
 using AuditNode.Infrastructure.Services;
 using System.Security.Claims;
 using System.Text;
@@ -277,6 +278,8 @@ builder.Services.AddIdentityCore<AppUser>(options =>
     .AddEntityFrameworkStores<AuditDbContext>()
     .AddDefaultTokenProviders();
 
+// Singleton: the counter has to survive between requests, and it holds no scoped state.
+builder.Services.AddSingleton<SignInThrottle>();
 builder.Services.AddScoped<ISystemAdminMutationLock, PostgresSystemAdminMutationLock>();
 builder.Services.AddScoped<IIdentityTokenIssuer, IdentityTokenIssuer>();
 builder.Services.AddScoped<IRefreshTokenStore, RefreshTokenStore>();
