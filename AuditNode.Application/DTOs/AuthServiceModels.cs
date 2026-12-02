@@ -19,6 +19,9 @@ public sealed class IdentityConflictException : Exception
 public sealed class IdentityConfigurationException : Exception
 {
     public IdentityConfigurationException() : base("Identity service configuration is invalid.") { }
+
+    /// <summary>Carries an operator-facing explanation, e.g. which setting to change.</summary>
+    public IdentityConfigurationException(string message) : base(message) { }
 }
 
 public sealed class IdentityUpstreamUnavailableException : Exception
