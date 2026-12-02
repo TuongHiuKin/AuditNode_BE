@@ -59,7 +59,10 @@ public sealed class IdentityAuthService(
         if (created.Errors.Any(error => error.Code.StartsWith("Duplicate", StringComparison.Ordinal)))
             throw new IdentityConflictException();
 
-        throw new IdentityAuthenticationException();
+        // Identity rejected the data itself (weak password, invalid characters). Reporting this as
+        // an authentication failure would tell the caller "wrong credentials" about a request that
+        // had no credentials to be wrong — and would hide which field needs fixing.
+        throw new IdentityValidationException(GroupByIdentityError(created.Errors));
     }
 
     public async Task<IdentityTokenSet> RefreshAsync(string refreshToken, CancellationToken cancellationToken = default)
@@ -201,7 +204,10 @@ public sealed class IdentityAuthService(
         if (created.Errors.Any(error => error.Code.StartsWith("Duplicate", StringComparison.Ordinal)))
             throw new IdentityConflictException();
 
-        throw new IdentityAuthenticationException();
+        // Identity rejected the data itself (weak password, invalid characters). Reporting this as
+        // an authentication failure would tell the caller "wrong credentials" about a request that
+        // had no credentials to be wrong — and would hide which field needs fixing.
+        throw new IdentityValidationException(GroupByIdentityError(created.Errors));
     }
 
     public Task SetSystemAdminAsync(string userId, bool enabled, CancellationToken cancellationToken = default) =>
@@ -269,6 +275,28 @@ public sealed class IdentityAuthService(
     /// <summary>Disabled identities carry a far-future lockout end.</summary>
     private static bool IsEnabled(AppUser user) =>
         user.LockoutEnd is null || user.LockoutEnd <= DateTimeOffset.UtcNow;
+
+    /// <summary>
+    /// Identity reports errors per rule; the API answers per field. The rule name is not a field
+    /// name, so it is mapped from the error code when recognisable, otherwise the error is reported
+    /// against the request as a whole.
+    /// </summary>
+    private static IReadOnlyDictionary<string, string[]> GroupByIdentityError(
+        IEnumerable<IdentityError> errors) =>
+        errors
+            .GroupBy(error => FieldFor(error.Code))
+            .ToDictionary(
+                group => group.Key,
+                group => group.Select(error => error.Description).ToArray(),
+                StringComparer.Ordinal);
+
+    private static string FieldFor(string code) => code switch
+    {
+        var value when value.Contains("Password", StringComparison.Ordinal) => "password",
+        var value when value.Contains("Email", StringComparison.Ordinal) => "email",
+        var value when value.Contains("UserName", StringComparison.Ordinal) => "username",
+        _ => "request",
+    };
 
     /// <summary>
     /// Refuses to remove the last enabled SystemAdmin, which would lock every
