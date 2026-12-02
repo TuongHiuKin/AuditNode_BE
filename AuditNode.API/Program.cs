@@ -96,6 +96,10 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
             ValidIssuer = identity.Value.Issuer,
             ValidAudience = identity.Value.Audience,
             IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(key)),
+            // Pin the algorithm. Without this a token signed with any algorithm the key material
+            // happens to satisfy is considered acceptable, which widens the attack surface for no
+            // benefit: this issuer only ever signs HMAC-SHA256.
+            ValidAlgorithms = [SecurityAlgorithms.HmacSha256],
             ClockSkew = TimeSpan.FromSeconds(30),
             RoleClaimType = ClaimTypes.Role,
             NameClaimType = ClaimTypes.Name,
