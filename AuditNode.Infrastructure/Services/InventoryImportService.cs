@@ -2,6 +2,7 @@ using AuditNode.Application.DTOs;
 using AuditNode.Application.Interfaces;
 using AuditNode.Domain.Entities;
 using AuditNode.Infrastructure.Data;
+using AuditNode.Infrastructure.Security;
 using ClosedXML.Excel;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -11,6 +12,18 @@ namespace AuditNode.Infrastructure.Services;
 
 public class InventoryImportService : IInventoryImportService
 {
+    /// <summary>
+    /// Rows one import may carry. A sheet past this is not an inventory an operator typed; it is
+    /// either a mistake or an attempt to make the server do unbounded work.
+    /// </summary>
+    public const int MaxRows = 5_000;
+
+    /// <summary>
+    /// Errors returned to the caller. A file with fifty thousand bad rows would otherwise produce a
+    /// response larger than the upload, and the first handful is what the operator acts on anyway.
+    /// </summary>
+    public const int MaxReportedErrors = 100;
+
     private static readonly string[] Headers =
     [
         "Server Name", "IP", "Environment", "App Code", "App Name", "Owner Team", "Port", "Protocol"
@@ -60,10 +73,24 @@ public class InventoryImportService : IInventoryImportService
             return response;
         }
 
+        // The archive is measured before ClosedXML opens it. ClosedXML allocates from the sizes the
+        // file declares about itself, which a crafted upload can inflate without limit.
+        Stream guarded;
+        try
+        {
+            guarded = await SafeArchive.GuardAsync(excelStream);
+        }
+        catch (UnsafeArchiveException exception)
+        {
+            _logger.LogWarning("Inventory upload refused by the archive guard: {Reason}", exception.Message);
+            AddError(response, 0, "Workbook", exception.Message);
+            return response;
+        }
+
         XLWorkbook workbook;
         try
         {
-            workbook = new XLWorkbook(excelStream);
+            workbook = new XLWorkbook(guarded);
         }
         catch (Exception exception)
         {
@@ -95,6 +122,13 @@ public class InventoryImportService : IInventoryImportService
             if (rows.Length == 0)
             {
                 AddError(response, 0, "Workbook", "The workbook does not contain inventory rows.");
+                return response;
+            }
+
+            if (rows.Length > MaxRows)
+            {
+                AddError(response, 0, "Workbook",
+                    $"The workbook has {rows.Length} rows; this service accepts at most {MaxRows} per import.");
                 return response;
             }
 
@@ -297,8 +331,13 @@ public class InventoryImportService : IInventoryImportService
             octet.All(char.IsAsciiDigit) && byte.TryParse(octet, out _));
     }
 
-    private static void AddError(ImportResponseDto response, int row, string type, string message) =>
+    private static void AddError(ImportResponseDto response, int row, string type, string message)
+    {
+        // The ceiling is applied on write, not on read, so the parse loop still examines every row
+        // and the counts stay truthful. Only what travels back to the caller is bounded.
+        if (response.Errors.Count >= MaxReportedErrors) return;
         response.Errors.Add(new ImportErrorDto { Row = row, Type = type, Message = message });
+    }
 
     private static void AddConflict(ImportResponseDto response, ImportRow row, string message) =>
         response.Conflicts.Add(new ImportConflictDto { Row = row.RowNumber, AppCode = row.AppCode, Message = message });
