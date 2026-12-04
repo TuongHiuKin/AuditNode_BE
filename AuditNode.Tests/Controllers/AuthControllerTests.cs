@@ -39,7 +39,7 @@ public class AuthControllerTests
     [Fact]
     public async Task Login_InvalidCredentials_ReturnsSafeUnauthorized()
     {
-        _service.Setup(service => service.LoginAsync(It.IsAny<LoginRequestDto>(), It.IsAny<CancellationToken>()))
+        _service.Setup(service => service.LoginAsync(It.IsAny<LoginRequestDto>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new IdentityAuthenticationException());
 
         var result = await _controller.Login(ValidLogin(), default);
@@ -52,7 +52,7 @@ public class AuthControllerTests
     [Fact]
     public async Task Login_MissingConfiguration_ReturnsSafeServerError()
     {
-        _service.Setup(service => service.LoginAsync(It.IsAny<LoginRequestDto>(), It.IsAny<CancellationToken>()))
+        _service.Setup(service => service.LoginAsync(It.IsAny<LoginRequestDto>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new IdentityConfigurationException());
 
         var result = await _controller.Login(ValidLogin(), default);
@@ -63,7 +63,7 @@ public class AuthControllerTests
     [Fact]
     public async Task Login_UpstreamUnavailable_ReturnsSafeServiceUnavailable()
     {
-        _service.Setup(service => service.LoginAsync(It.IsAny<LoginRequestDto>(), It.IsAny<CancellationToken>()))
+        _service.Setup(service => service.LoginAsync(It.IsAny<LoginRequestDto>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new IdentityUpstreamUnavailableException());
 
         var result = await _controller.Login(ValidLogin(), default);
@@ -76,7 +76,7 @@ public class AuthControllerTests
     {
         var accessToken = Guid.NewGuid().ToString("N");
         var refreshToken = Guid.NewGuid().ToString("N");
-        _service.Setup(service => service.LoginAsync(It.IsAny<LoginRequestDto>(), It.IsAny<CancellationToken>()))
+        _service.Setup(service => service.LoginAsync(It.IsAny<LoginRequestDto>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new IdentityTokenSet(accessToken, refreshToken, 300, 1800));
 
         var result = await _controller.Login(ValidLogin(), default);

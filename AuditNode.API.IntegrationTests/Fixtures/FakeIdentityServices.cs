@@ -8,7 +8,7 @@ public sealed class FakeIdentityServices : IIdentityAuthService, IIdentityAdminS
 {
     public bool RejectRefreshToken { get; set; }
 
-    public Task<IdentityTokenSet> LoginAsync(LoginRequestDto request, CancellationToken cancellationToken = default) =>
+    public Task<IdentityTokenSet> LoginAsync(LoginRequestDto request, string? clientAddress = null, CancellationToken cancellationToken = default) =>
         Task.FromResult(new IdentityTokenSet("test-access-token", "test-refresh-token", 300, 3600));
 
     public Task RegisterAsync(RegisterRequestDto request, CancellationToken cancellationToken = default) =>

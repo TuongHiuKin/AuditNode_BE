@@ -49,6 +49,7 @@ public class AuditDbContext(DbContextOptions<AuditDbContext> options)
             entity.Property(user => user.PhoneNumberConfirmed).HasColumnName("phone_number_confirmed");
             entity.Property(user => user.TwoFactorEnabled).HasColumnName("two_factor_enabled");
             entity.Property(user => user.LockoutEnd).HasColumnName("lockout_end");
+            entity.Property(user => user.IsDisabled).HasColumnName("is_disabled").HasDefaultValue(false);
             entity.Property(user => user.LockoutEnabled).HasColumnName("lockout_enabled");
             entity.Property(user => user.AccessFailedCount).HasColumnName("access_failed_count");
         });

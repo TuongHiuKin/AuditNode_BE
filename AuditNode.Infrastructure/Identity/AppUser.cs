@@ -15,4 +15,15 @@ public class AppUser : IdentityUser
         // needs a stable owner key from the moment the object exists.
         Id = Guid.NewGuid().ToString();
     }
+
+    /// <summary>
+    /// Administrative disablement.
+    ///
+    /// This used to be encoded as a <see cref="IdentityUser.LockoutEnd"/> set a century ahead,
+    /// which overloaded a field the framework also uses for brute-force throttling: an account
+    /// disabled by an administrator and an account locked out by failed attempts were
+    /// indistinguishable, and re-enabling one erased the other's state. A separate column keeps
+    /// the two meanings apart.
+    /// </summary>
+    public bool IsDisabled { get; set; }
 }

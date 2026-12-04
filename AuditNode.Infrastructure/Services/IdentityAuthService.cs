@@ -3,6 +3,7 @@ using AuditNode.Application.DTOs;
 using AuditNode.Application.Interfaces;
 using AuditNode.Domain.Entities;
 using AuditNode.Infrastructure.Identity;
+using AuditNode.Infrastructure.Security;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 
@@ -21,24 +22,63 @@ public sealed class IdentityAuthService(
     IIdentityTokenIssuer tokens,
     IRefreshTokenStore refreshTokens,
     ISystemAdminMutationLock systemAdminLock,
+    SignInThrottle throttle,
     AuditNode.Infrastructure.Data.AuditDbContext dbContext) : IIdentityAuthService, IIdentityAdminService
 {
     public const string SystemAdminRole = "SystemAdmin";
 
-    public async Task<IdentityTokenSet> LoginAsync(LoginRequestDto request, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// A fixed hash of a value nobody uses, so an unknown username costs the same hashing work as
+    /// a known one. Without it the response time alone tells an attacker which usernames exist.
+    /// Generated once at start-up; never matched, because no request supplies this password.
+    /// </summary>
+    private static readonly string DecoyHash =
+        new PasswordHasher<AppUser>().HashPassword(new AppUser(), Guid.NewGuid().ToString());
+
+    public async Task<IdentityTokenSet> LoginAsync(
+        LoginRequestDto request,
+        string? clientAddress = null,
+        CancellationToken cancellationToken = default)
     {
+        // Refused before the password is hashed: a throttled pair must not cost the server work.
+        if (throttle.RetryAfter(clientAddress, request.Username) is { } retryAfter)
+            throw new IdentityThrottledException(retryAfter);
+
         var user = await users.FindByNameAsync(request.Username);
-        if (user is null || !IsEnabled(user))
+
+        if (user is null)
+        {
+            // Spend the same time as a real verification, then fail with the same exception.
+            _ = new PasswordHasher<AppUser>().VerifyHashedPassword(new AppUser(), DecoyHash, request.Password);
+            RegisterFailure(clientAddress, request.Username);
             throw new IdentityAuthenticationException();
+        }
+
+        if (!IsEnabled(user))
+        {
+            RegisterFailure(clientAddress, request.Username);
+            throw new IdentityAuthenticationException();
+        }
 
         if (!await users.CheckPasswordAsync(user, request.Password))
         {
+            // The account-level counter still runs so a password guessed right after a thousand
+            // misses on one address is not accepted, but the lock is by pair: it cannot be used to
+            // shut the real user out.
             await users.AccessFailedAsync(user);
+            RegisterFailure(clientAddress, request.Username);
             throw new IdentityAuthenticationException();
         }
 
         await users.ResetAccessFailedCountAsync(user);
+        throttle.RegisterSuccess(clientAddress, request.Username);
         return await IssueAsync(user, cancellationToken);
+    }
+
+    private void RegisterFailure(string? clientAddress, string username)
+    {
+        if (throttle.RegisterFailure(clientAddress, username) is { } retryAfter)
+            throw new IdentityThrottledException(retryAfter);
     }
 
     public async Task RegisterAsync(RegisterRequestDto request, CancellationToken cancellationToken = default)
@@ -186,7 +226,10 @@ public sealed class IdentityAuthService(
             if (!enabled)
                 await EnsureRemainingEnabledAdminAsync(user);
 
-            user.LockoutEnd = enabled ? null : DateTimeOffset.UtcNow.AddYears(100);
+            // A dedicated column, not LockoutEnd: the framework writes LockoutEnd when it
+            // throttles failed attempts, so storing "disabled" there made the two states
+            // indistinguishable and let one overwrite the other.
+            user.IsDisabled = !enabled;
             if (enabled) user.AccessFailedCount = 0;
 
             // Rotate the stamp so every access token issued before this call fails validation,
@@ -285,9 +328,11 @@ public sealed class IdentityAuthService(
             await users.IsInRoleAsync(user, SystemAdminRole));
     }
 
-    /// <summary>Disabled identities carry a far-future lockout end.</summary>
-    private static bool IsEnabled(AppUser user) =>
-        user.LockoutEnd is null || user.LockoutEnd <= DateTimeOffset.UtcNow;
+    /// <summary>
+    /// Administrative state only. LockoutEnd is deliberately not consulted: an account throttled
+    /// for failed attempts is still enabled, and the admin list should say so.
+    /// </summary>
+    private static bool IsEnabled(AppUser user) => !user.IsDisabled;
 
     /// <summary>
     /// Identity reports errors per rule; the API answers per field. The rule name is not a field
