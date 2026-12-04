@@ -62,15 +62,13 @@ public sealed class IdentityAuthService(
 
         if (!await users.CheckPasswordAsync(user, request.Password))
         {
-            // The account-level counter still runs so a password guessed right after a thousand
-            // misses on one address is not accepted, but the lock is by pair: it cannot be used to
-            // shut the real user out.
-            await users.AccessFailedAsync(user);
+            // No AccessFailedAsync here. With account lockout off it would only write a column
+            // nothing reads, and the per-(address, username) budget below is what actually limits
+            // guessing — one that an attacker cannot spend on somebody else's behalf.
             RegisterFailure(clientAddress, request.Username);
             throw new IdentityAuthenticationException();
         }
 
-        await users.ResetAccessFailedCountAsync(user);
         throttle.RegisterSuccess(clientAddress, request.Username);
         return await IssueAsync(user, cancellationToken);
     }
