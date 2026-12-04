@@ -10,7 +10,46 @@ The custom `/api/v1/auth` gateway lets the frontend keep its own login/register 
 
 After authentication, the `sub`/name-identifier claim selects the actor. Mutable inventory is partitioned by `owner_user_id`; the runtime has no `WorkspaceMiddleware`, `X-Workspace-Id`, or workspace-membership lookup. Owners can delegate labeled subsets through direct Viewer/Editor Label Grants. Anonymous share tokens are revocable Viewer-only capabilities and do not establish an authenticated owner context. Owner-consistent keys, foreign keys, queries, and service authorization form the persistence boundary.
 
-The API persists its ASP.NET Core Data Protection key ring to a filesystem directory (`DataProtection:KeysPath`, defaults to `/var/auditnode/keys`) and pins `DataProtection:ApplicationName` so every instance derives the same key scope. Catalog cursors are therefore portable across restarts and across instances that mount the same volume; a cursor issued by backend A is readable by backend B. Deployment must mount a persistent volume at `KeysPath` — without one the ring is recreated on every container start and previously issued cursors fail to decrypt. A payload produced under a different key ring is rejected rather than silently misread, which `KeyRingPersistenceTests` covers alongside restart and cross-instance round-trips.
+The API persists its ASP.NET Core Data Protection key ring to a filesystem directory (`DataProtection:KeysPath`, defaults to the relative `data-protection-keys`; the container sets it to `/var/auditnode/keys`) and pins `DataProtection:ApplicationName` so every instance derives the same key scope. Catalog cursors are therefore portable across restarts and across instances that mount the same volume; a cursor issued by backend A is readable by backend B. Deployment must mount a persistent volume at `KeysPath` — without one the ring is recreated on every container start and previously issued cursors fail to decrypt. A payload produced under a different key ring is rejected rather than silently misread, which `KeyRingPersistenceTests` covers alongside restart and cross-instance round-trips.
+
+## Deployment settings that will stop the process
+
+These are checked at start-up rather than left to fail on the first request, so a misconfigured
+deployment fails immediately and visibly instead of serving with a hole.
+
+| Setting | Required when | Refused value | What to set |
+|---|---|---|---|
+| `AllowedHosts` | any environment other than Development | empty, `*`, or a list containing `*` | semicolon-separated host names, e.g. the public name plus whatever the health probe calls |
+| `DataProtection:KeysPath` | always | empty, or a path the process cannot create | a writable directory; mount a persistent volume here |
+| `DataProtection:ApplicationName` | always | empty | a fixed name, identical on every instance |
+| `Identity:SigningKey` | always | shorter than 32 bytes, or an obvious placeholder | a random secret from the deployment's secret store |
+
+`AllowedHosts` deserves emphasis: ASP.NET reads an **empty** value as "permit everything", and the
+shipped `appsettings.json` carries `*`. Both are refused, because a host-header filter that is
+quietly open looks exactly like one that works. If the health probe calls the container by IP or by
+service name, those must be in the list too, or the probe gets 400 from a process that is otherwise
+healthy.
+
+`ReverseProxy:TrustedProxies` lists the addresses whose `X-Forwarded-For` is believed. Leave it
+empty when nothing sits in front of the API: an empty list means forwarded headers are ignored,
+which is the correct behaviour for a directly exposed service. Behind a load balancer, list the
+balancer's addresses — believing every caller would let any client claim any address, which defeats
+the per-address rate limits and makes the audit log lie.
+
+### Running as a non-root account
+
+The image runs as the built-in `$APP_UID` and owns `/var/auditnode`. A volume created by an earlier
+root-running image is owned by `root` and the process cannot write its key ring into it. Re-own it
+once:
+
+```bash
+docker run --rm -v auditnode-keys:/keys alpine chown -R 1654:1654 /keys
+```
+
+`1654` is `$APP_UID` in the .NET images. A fresh volume created by this image needs nothing.
+
+The frontend image serves through nginx and reads `API_ORIGIN` at start-up; it must match the API's
+public origin, or the Content-Security-Policy will block the app's own API calls.
 
 ### Canonical aggregate flows
 
