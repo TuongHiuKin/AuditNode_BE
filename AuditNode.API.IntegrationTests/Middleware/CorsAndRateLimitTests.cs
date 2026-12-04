@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Text;
 using System.Net.Http.Headers;
 using AuditNode.API.IntegrationTests.Fixtures;
@@ -57,7 +57,7 @@ public sealed class CorsAndRateLimitTests(AuditNodeWebApplicationFactory factory
     public async Task Share_options_policy_rejects_request_after_permit_limit()
     {
         var labelId = Guid.NewGuid();
-        using var client = AuthorizedClient($"share-options-{Guid.NewGuid():N}");
+        using var client = await AuthorizedClientAsync($"share-options-{Guid.NewGuid():N}");
 
         await AssertLimited(
             client,
@@ -69,7 +69,7 @@ public sealed class CorsAndRateLimitTests(AuditNodeWebApplicationFactory factory
     public async Task Share_link_create_policy_rejects_request_after_permit_limit()
     {
         var labelId = Guid.NewGuid();
-        using var client = AuthorizedClient($"share-create-{Guid.NewGuid():N}");
+        using var client = await AuthorizedClientAsync($"share-create-{Guid.NewGuid():N}");
 
         await AssertLimited(client, 10, () => JsonPost(
             $"/api/v1/labels/{labelId}/share-links",
@@ -105,11 +105,11 @@ public sealed class CorsAndRateLimitTests(AuditNodeWebApplicationFactory factory
         return request;
     }
 
-    private HttpClient AuthorizedClient(string subject)
+    private async Task<HttpClient> AuthorizedClientAsync(string subject)
     {
         var client = factory.CreateHttpsClient();
         client.DefaultRequestHeaders.Authorization =
-            new AuthenticationHeaderValue("Bearer", factory.Tokens.CreateToken(subject: subject));
+            new AuthenticationHeaderValue("Bearer", await factory.CreateTokenAsync(subject));
         return client;
     }
 

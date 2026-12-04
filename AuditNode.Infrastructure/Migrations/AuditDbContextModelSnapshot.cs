@@ -547,6 +547,10 @@ namespace AuditNode.Infrastructure.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("expires_at");
 
+                    b.Property<Guid>("FamilyId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("family_id");
+
                     b.Property<string>("ReplacedByTokenHash")
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)")
@@ -572,6 +576,8 @@ namespace AuditNode.Infrastructure.Migrations
 
                     b.HasIndex("TokenHash")
                         .IsUnique();
+
+                    b.HasIndex("FamilyId", "RevokedAt");
 
                     b.HasIndex("UserId", "RevokedAt", "ExpiresAt");
 

@@ -17,7 +17,19 @@ public sealed class IdentityTokenIssuer(IConfiguration configuration, TimeProvid
 {
     private const int AccessTokenLifetimeSeconds = 900;
 
-    public AccessTokenIssue CreateAccessToken(string userId, string username, string? email, IEnumerable<string> roles)
+    /// <summary>Session id claim. Matches <see cref="AuditNode.Domain.Entities.RefreshToken.FamilyId"/>.</summary>
+    public const string SessionIdClaim = "sid";
+
+    /// <summary>Security stamp claim, compared against the stored stamp on every request.</summary>
+    public const string SecurityStampClaim = "sst";
+
+    public AccessTokenIssue CreateAccessToken(
+        string userId,
+        string username,
+        string? email,
+        IEnumerable<string> roles,
+        Guid sessionId,
+        string securityStamp)
     {
         var key = configuration["Identity:SigningKey"];
         if (string.IsNullOrWhiteSpace(key) || Encoding.UTF8.GetByteCount(key) < 32)
@@ -34,6 +46,10 @@ public sealed class IdentityTokenIssuer(IConfiguration configuration, TimeProvid
             new(ClaimTypes.Name, username),
             new(JwtRegisteredClaimNames.UniqueName, username),
             new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
+            // The session claim is what makes revocation possible: without it the API cannot
+            // tell which refresh-token family an access token belongs to.
+            new(SessionIdClaim, sessionId.ToString()),
+            new(SecurityStampClaim, securityStamp),
         };
         if (!string.IsNullOrWhiteSpace(email))
         {

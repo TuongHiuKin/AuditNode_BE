@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Net.Http.Headers;
 using AuditNode.API.IntegrationTests.Fixtures;
 using AuditNode.Domain.Entities;
@@ -21,7 +21,7 @@ public sealed class OwnerIsolationTests(AuditNodeWebApplicationFactory factory)
         var datacenterId = Guid.NewGuid();
         var topologyNodeId = Guid.NewGuid();
         await SeedOwnerResource(ownerId, datacenterId, serverId, topologyNodeId);
-        using var client = Authorized(attackerId);
+        using var client = await AuthorizedAsync(attackerId);
 
         var detail = await client.GetAsync($"/api/v1/servers/{serverId}");
         var delete = await client.DeleteAsync($"/api/v1/servers/{serverId}");
@@ -74,11 +74,11 @@ public sealed class OwnerIsolationTests(AuditNodeWebApplicationFactory factory)
         await database.SaveChangesAsync();
     }
 
-    private HttpClient Authorized(string userId)
+    private async Task<HttpClient> AuthorizedAsync(string userId)
     {
         var client = factory.CreateHttpsClient();
         client.DefaultRequestHeaders.Authorization =
-            new AuthenticationHeaderValue("Bearer", factory.Tokens.CreateToken(subject: userId));
+            new AuthenticationHeaderValue("Bearer", await factory.CreateTokenAsync(userId));
         return client;
     }
 }

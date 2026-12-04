@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Net.Http.Headers;
 using AuditNode.API.IntegrationTests.Fixtures;
 using FluentAssertions;
@@ -12,7 +12,7 @@ public sealed class SystemAdminAuthorizationTests(AuditNodeWebApplicationFactory
     [Fact]
     public async Task Normal_user_cannot_list_admin_users()
     {
-        using var client = Authorized(factory.Tokens.CreateToken());
+        using var client = Authorized(await factory.CreateTokenAsync($"adminauth-nonadmin-{Guid.NewGuid():N}"));
 
         var response = await client.GetAsync("/api/v1/admin/users");
 
@@ -22,7 +22,7 @@ public sealed class SystemAdminAuthorizationTests(AuditNodeWebApplicationFactory
     [Fact]
     public async Task SystemAdmin_can_list_admin_users()
     {
-        using var client = Authorized(factory.Tokens.CreateToken(systemAdmin: true));
+        using var client = Authorized(await factory.CreateTokenAsync($"adminauth-{Guid.NewGuid():N}", systemAdmin: true));
 
         var response = await client.GetAsync("/api/v1/admin/users");
 

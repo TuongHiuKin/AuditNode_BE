@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Net.Http.Headers;
 using AuditNode.API.IntegrationTests.Fixtures;
 using AuditNode.Application.DTOs;
@@ -58,7 +58,7 @@ public sealed class CatalogSearchPipelineTests(AuditNodeWebApplicationFactory fa
         using var client = factory.CreateHttpsClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
             "Bearer",
-            factory.Tokens.CreateToken(subject: ownerId));
+            await factory.CreateTokenAsync(ownerId));
 
         var response = await client.GetAsync("/api/v1/search?q=searchneedle&view=mine&limit=25");
 

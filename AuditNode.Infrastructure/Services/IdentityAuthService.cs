@@ -72,15 +72,35 @@ public sealed class IdentityAuthService(
         if (user is null || !IsEnabled(user))
             throw new IdentityAuthenticationException();
 
-        await refreshTokens.RevokeAsync(stored, cancellationToken);
-        return await IssueAsync(user, cancellationToken);
+        // Rotate inside one transaction. RevokeAsync reports whether this caller won the race:
+        // when it returns false the token was already rotated or revoked by someone else, so the
+        // request must not mint a second successor.
+        await using var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken);
+        var revoked = await refreshTokens.RevokeAsync(stored, cancellationToken);
+        if (!revoked)
+        {
+            // A token that reached here was active a moment ago, so losing the race means it was
+            // rotated concurrently. Treat it as a replay and take the whole session down.
+            await refreshTokens.RevokeFamilyAsync(stored.FamilyId, cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            throw new IdentityAuthenticationException();
+        }
+
+        var issued = await refreshTokens.CreateAsync(stored.UserId, stored.FamilyId, cancellationToken);
+        await refreshTokens.MarkReplacedAsync(stored.Id, HashOf(issued.Token), cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+
+        var access = await IssueAccessAsync(user, issued.FamilyId, cancellationToken);
+        return new IdentityTokenSet(access.Token, issued.Token, access.ExpiresIn, issued.ExpiresIn);
     }
 
     public async Task LogoutAsync(string refreshToken, CancellationToken cancellationToken = default)
     {
         var stored = await refreshTokens.FindActiveAsync(refreshToken, cancellationToken);
+        // Revoke the whole family: signing out ends this device's session, and every token
+        // descended from the same sign-in must die with it. Other devices keep their own family.
         if (stored is not null)
-            await refreshTokens.RevokeAsync(stored, cancellationToken);
+            await refreshTokens.RevokeFamilyAsync(stored.FamilyId, cancellationToken);
     }
 
     public CurrentUserDto GetCurrentUser(ClaimsPrincipal principal) => new()
@@ -93,11 +113,27 @@ public sealed class IdentityAuthService(
 
     private async Task<IdentityTokenSet> IssueAsync(AppUser user, CancellationToken cancellationToken)
     {
-        var userRoles = await users.GetRolesAsync(user);
-        var access = tokens.CreateAccessToken(user.Id, user.UserName ?? string.Empty, user.Email, userRoles);
-        var refresh = await refreshTokens.CreateAsync(user.Id, cancellationToken);
+        // A fresh login starts a new family. Rotation reuses the family, which is what keeps one
+        // device's session separable from another's.
+        var refresh = await refreshTokens.CreateAsync(user.Id, familyId: null, cancellationToken);
+        var access = await IssueAccessAsync(user, refresh.FamilyId, cancellationToken);
         return new IdentityTokenSet(access.Token, refresh.Token, access.ExpiresIn, refresh.ExpiresIn);
     }
+
+    private async Task<AccessTokenIssue> IssueAccessAsync(AppUser user, Guid sessionId, CancellationToken cancellationToken)
+    {
+        var userRoles = await users.GetRolesAsync(user);
+        // The stamp may be null for rows created before Identity assigned one; an empty string
+        // keeps the claim present so the validator can compare it instead of treating the token
+        // as unbound.
+        var stamp = user.SecurityStamp ?? string.Empty;
+        return tokens.CreateAccessToken(
+            user.Id, user.UserName ?? string.Empty, user.Email, userRoles, sessionId, stamp);
+    }
+
+    private static string HashOf(string token) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(token)))
+            .ToLowerInvariant();
 
     // ---------------- administration ----------------
 
@@ -137,9 +173,17 @@ public sealed class IdentityAuthService(
             user.LockoutEnd = enabled ? null : DateTimeOffset.UtcNow.AddYears(100);
             if (enabled) user.AccessFailedCount = 0;
 
+            // Rotate the stamp so every access token issued before this call fails validation,
+            // then drop the refresh tokens so the session cannot be renewed either. Both happen
+            // under systemAdminLock, which is the transaction that keeps the last-admin
+            // invariant true while it all commits.
+            await users.UpdateSecurityStampAsync(user);
+
             var updated = await users.UpdateAsync(user);
             if (!updated.Succeeded)
                 throw new IdentityInvariantViolationException();
+
+            await refreshTokens.RevokeAllForUserAsync(user.Id, cancellationToken);
         }, cancellationToken);
 
     public async Task CreateUserAsync(CreateIdentityAdminUserDto request, CancellationToken cancellationToken = default)
@@ -177,6 +221,11 @@ public sealed class IdentityAuthService(
 
             if (!mutation.Succeeded)
                 throw new IdentityInvariantViolationException();
+
+            // A role change must invalidate the tokens that carry the old role claim. Rotating
+            // the stamp covers the access token; revoking the family covers renewal.
+            await users.UpdateSecurityStampAsync(user);
+            await refreshTokens.RevokeAllForUserAsync(user.Id, cancellationToken);
         }, cancellationToken);
 
     public async Task DeleteUserAsync(string userId, CancellationToken cancellationToken = default) =>
@@ -198,6 +247,10 @@ public sealed class IdentityAuthService(
 
             var mutation = await users.DeleteAsync(user);
             if (!mutation.Succeeded) throw new IdentityInvariantViolationException();
+
+            // The identity row is gone, so no stamp check can run for its tokens. Revoke the
+            // refresh rows explicitly, otherwise a session outlives the account it belongs to.
+            await refreshTokens.RevokeAllForUserAsync(userId, cancellationToken);
         }, cancellationToken);
 
     public async Task<IdentityAdminUserDto?> GetUserAsync(string userId, CancellationToken cancellationToken = default)

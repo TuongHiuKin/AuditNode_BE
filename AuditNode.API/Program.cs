@@ -102,6 +102,59 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
         };
         jwt.Events = new JwtBearerEvents
         {
+            // Runs on every authenticated request. A JWT alone cannot express "this session was
+            // revoked", so the state that matters is re-read from the database: the session row
+            // must still exist and be live, the account must still be enabled, and the security
+            // stamp must match the one baked into the token. Nothing is cached at this stage;
+            // correctness first, and the cost is one indexed lookup per request.
+            OnTokenValidated = async context =>
+            {
+                var principal = context.Principal;
+                if (principal is null) { context.Fail("Missing principal."); return; }
+
+                var services = context.HttpContext.RequestServices;
+                var userManager = services.GetRequiredService<UserManager<AppUser>>();
+                var tokenStore = services.GetRequiredService<IRefreshTokenStore>();
+
+                var userId = principal.FindFirstValue(ClaimTypes.NameIdentifier);
+                var sessionClaim = principal.FindFirstValue(IdentityTokenIssuer.SessionIdClaim);
+                var stampClaim = principal.FindFirstValue(IdentityTokenIssuer.SecurityStampClaim);
+
+                if (string.IsNullOrWhiteSpace(userId) ||
+                    string.IsNullOrWhiteSpace(sessionClaim) ||
+                    string.IsNullOrWhiteSpace(stampClaim))
+                {
+                    // Tokens minted before sessions existed carry no sid/sst. Rejecting them is
+                    // deliberate: they cannot be revoked, so honouring them would leave a
+                    // permanent hole. The user refreshes or signs in again.
+                    context.Fail("Token is not bound to a session.");
+                    return;
+                }
+
+                if (!Guid.TryParse(sessionClaim, out var sessionId))
+                {
+                    context.Fail("Session claim is malformed.");
+                    return;
+                }
+
+                var user = await userManager.FindByIdAsync(userId);
+                if (user is null) { context.Fail("User no longer exists."); return; }
+
+                if (!string.Equals(user.SecurityStamp ?? string.Empty, stampClaim, StringComparison.Ordinal))
+                {
+                    context.Fail("Security stamp changed.");
+                    return;
+                }
+
+                if (await userManager.IsLockedOutAsync(user))
+                {
+                    context.Fail("User is disabled.");
+                    return;
+                }
+
+                if (!await tokenStore.HasActiveInFamilyAsync(sessionId, context.HttpContext.RequestAborted))
+                    context.Fail("Session has no live refresh token.");
+            },
             OnAuthenticationFailed = context => {
                 context.HttpContext.RequestServices
                     .GetRequiredService<ILoggerFactory>()
@@ -124,7 +177,12 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
         };
     });
 
-builder.Services.AddAuthorization(options => options.AddPolicy("SystemAdminOnly", policy => policy.RequireRole("SystemAdmin")));
+// The role claim in a JWT is a snapshot from issue time, so a demoted administrator keeps the
+// claim until the token expires. This policy reads the role from the database instead, which
+// makes a demotion take effect on the next request rather than on the next login.
+builder.Services.AddAuthorization(options => options.AddPolicy("SystemAdminOnly", policy => policy
+    .RequireAuthenticatedUser()
+    .AddRequirements(new SystemAdminRequirement())));
 builder.Services.AddProblemDetails(options =>
 {
     options.CustomizeProblemDetails = context =>
@@ -243,6 +301,7 @@ builder.Services.AddScoped<IDatacenterRepository, DatacenterRepository>();
 builder.Services.AddScoped<IGlobalCatalogRepository, GlobalCatalogRepository>();
 builder.Services.AddScoped<IOwnerLabelService, OwnerLabelService>();
 builder.Services.AddSingleton<ICatalogCursorProtector, DataProtectionCatalogCursorProtector>();
+builder.Services.AddScoped<Microsoft.AspNetCore.Authorization.IAuthorizationHandler, SystemAdminRequirementHandler>();
 builder.Services.AddSingleton<ICatalogCursorCodec, CatalogCursorCodec>();
 
 // Register Services
