@@ -13,6 +13,13 @@ public interface IRefreshTokenStore
     Task<RefreshToken?> FindActiveAsync(string token, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Looks up any row for this token, including revoked and rotated ones. Used to distinguish
+    /// "we have never seen this value" from "this value was already spent", which is the
+    /// difference between a bad request and a replay that must end the session.
+    /// </summary>
+    Task<RefreshToken?> FindByTokenAsync(string token, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Revokes the row and reports whether this call is the one that revoked it. Two callers
     /// racing on the same token see exactly one <c>true</c>, which is what makes a refresh token
     /// single-use.

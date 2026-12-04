@@ -43,6 +43,14 @@ public sealed class RefreshTokenStore(AuditDbContext context, TimeProvider timeP
                 cancellationToken);
     }
 
+    public Task<RefreshToken?> FindByTokenAsync(string token, CancellationToken cancellationToken = default)
+    {
+        var hash = Hash(token);
+        return context.RefreshTokens
+            .AsNoTracking()
+            .FirstOrDefaultAsync(stored => stored.TokenHash == hash, cancellationToken);
+    }
+
     public async Task<bool> RevokeAsync(RefreshToken token, CancellationToken cancellationToken = default)
     {
         var now = timeProvider.GetUtcNow();
