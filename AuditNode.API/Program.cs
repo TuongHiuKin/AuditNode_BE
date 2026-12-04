@@ -20,6 +20,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.HttpOverrides;
 using AuditNode.API.Services;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
@@ -224,6 +225,21 @@ builder.Services.AddRateLimiter(options =>
                 QueueLimit = 0,
                 AutoReplenishment = true
             }));
+    options.AddPolicy("inventory-import", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            httpContext.User.FindFirst("sub")?.Value
+                ?? httpContext.Connection.RemoteIpAddress?.ToString()
+                ?? "unknown",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                // Import parses and writes a whole workbook, so the budget is far tighter than a
+                // read. Five a minute is more than an operator correcting a sheet needs and far
+                // less than a loop hammering the parser.
+                PermitLimit = 5,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            }));
     options.AddPolicy("share-options", httpContext =>
         RateLimitPartition.GetFixedWindowLimiter(
             httpContext.User.FindFirst("sub")?.Value
@@ -361,6 +377,29 @@ builder.Services.AddControllers()
 
 var app = builder.Build();
 
+// AllowedHosts is the host header allow-list, and it is validated here rather than earlier
+// because the value may come from any configuration source, including ones a host adds before
+// Build. An empty value or a wildcard does not merely loosen the filter: ASP.NET treats empty as
+// "permit everything", and the shipped default is '*'. A host-header filter that is quietly open
+// is indistinguishable from one that works, so a non-Development instance refuses to start
+// instead. appsettings.json never reaches a container image (.dockerignore excludes it), which is
+// why this must be set through the environment there.
+if (!app.Environment.IsDevelopment())
+{
+    var allowedHosts = app.Configuration["AllowedHosts"];
+    var entries = (allowedHosts ?? string.Empty)
+        .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    if (entries.Length == 0 || entries.Any(entry => entry == "*"))
+    {
+        throw new InvalidOperationException(
+            "AllowedHosts must be configured for a non-Development environment. Set the " +
+            "AllowedHosts environment variable to a semicolon-separated list of the host names " +
+            "this API answers on, including any name a health probe or reverse proxy uses. " +
+            "An empty value or '*' is refused because it disables host filtering entirely.");
+    }
+}
+
 await using (var startupScope = app.Services.CreateAsyncScope())
 {
     var database = startupScope.ServiceProvider.GetRequiredService<AuditDbContext>();
@@ -401,9 +440,48 @@ if (app.Environment.IsDevelopment())
     });
 }
 
+// Forwarded headers come first: everything downstream (rate limiting, redirect URIs, logs) keys on
+// the address and scheme this establishes, so a proxy that is not trusted here is a proxy whose
+// claims are ignored rather than believed.
+var trustedProxies = builder.Configuration.GetSection("ReverseProxy:TrustedProxies").Get<string[]>() ?? [];
+if (trustedProxies.Length > 0)
+{
+    var forwarded = new ForwardedHeadersOptions
+    {
+        ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto,
+    };
+    forwarded.KnownProxies.Clear();
+    forwarded.KnownIPNetworks.Clear();
+    foreach (var proxy in trustedProxies)
+    {
+        if (System.Net.IPAddress.TryParse(proxy, out var address)) forwarded.KnownProxies.Add(address);
+    }
+
+    app.UseForwardedHeaders(forwarded);
+}
+
+if (!app.Environment.IsDevelopment())
+{
+    app.UseHsts();
+}
+
 app.Use(async (context, next) =>
 {
     context.Response.Headers["X-Correlation-ID"] = context.TraceIdentifier;
+
+    // The API only ever returns JSON. Declaring that stops a browser from reinterpreting a response
+    // as HTML on the strength of its content, which is how a reflected value becomes script.
+    context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+    context.Response.Headers["Referrer-Policy"] = "no-referrer";
+
+    // Nothing under /api is cacheable: every response is either scoped to the caller or a share
+    // token. A shared cache holding one is a disclosure that outlives the request.
+    if (context.Request.Path.StartsWithSegments("/api"))
+    {
+        context.Response.Headers["Cache-Control"] = "no-store";
+        context.Response.Headers["Pragma"] = "no-cache";
+    }
+
     await next();
 });
 app.UseExceptionHandler();

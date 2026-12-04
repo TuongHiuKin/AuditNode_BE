@@ -17,6 +17,10 @@ public sealed class ShareTokenService(
     TimeProvider timeProvider,
     ILogger<ShareTokenService> logger) : IShareTokenService
 {
+    /// <summary>Longest lifetime a new share link may be given.</summary>
+    public static readonly TimeSpan MaximumLifetime = TimeSpan.FromDays(30);
+
+
     private static readonly byte[] InvalidHash = new byte[SHA256.HashSizeInBytes];
 
     public async Task<IReadOnlyList<ShareLinkMetadataDto>?> ListAsync(
@@ -74,7 +78,15 @@ public sealed class ShareTokenService(
     {
         var actorUserId = currentUser.UserId;
         if (string.IsNullOrWhiteSpace(actorUserId)) return Denied();
-        if (expiresAt <= timeProvider.GetUtcNow()) return Invalid();
+
+        var now = timeProvider.GetUtcNow();
+        if (expiresAt <= now) return Invalid();
+
+        // A share link is a bearer credential for someone else's catalog data, and there is no way
+        // to recall one that has been forwarded. Thirty days is the longest an owner may leave one
+        // live; links already issued keep their original expiry, so tightening this does not break
+        // an existing recipient mid-use.
+        if (expiresAt - now > MaximumLifetime) return Invalid();
 
         await using var transaction = await BeginMutationAsync(cancellationToken);
         var label = await LockLabelAsync(labelId, cancellationToken);

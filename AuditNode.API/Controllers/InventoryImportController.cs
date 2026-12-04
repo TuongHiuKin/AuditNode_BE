@@ -3,6 +3,7 @@ using AuditNode.Application.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using AuditNode.API.Security;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace AuditNode.API.Controllers;
 
@@ -27,6 +28,7 @@ public class InventoryImportController : ControllerBase
     [HttpPost("import")]
     [RequestSizeLimit(MaxImportBytes)]
     [RequestFormLimits(MultipartBodyLengthLimit = MaxImportBytes)]
+    [EnableRateLimiting("inventory-import")]
     public async Task<IActionResult> ImportInventory(IFormFile file)
     {
         if (file is null || file.Length == 0)

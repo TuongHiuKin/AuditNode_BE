@@ -45,7 +45,11 @@ public sealed class AuditNodeWebApplicationFactory : WebApplicationFactory<Progr
                 ["Identity:Issuer"] = TestJwtIssuer.Issuer,
                 ["Identity:Audience"] = TestJwtIssuer.Audience,
                 ["Identity:SigningKey"] = TestJwtIssuer.SigningKey,
-                ["Cors:AllowedOrigins:0"] = "https://allowed.auditnode.test"
+                ["Cors:AllowedOrigins:0"] = "https://allowed.auditnode.test",
+
+                // The fixture runs outside Development, where the API refuses to start with an
+                // empty or wildcard host list. This is the one host the test client presents.
+                ["AllowedHosts"] = "localhost;127.0.0.1"
             });
         });
 
