@@ -69,7 +69,20 @@ public sealed class IdentityAuthService(
     {
         var stored = await refreshTokens.FindActiveAsync(refreshToken, cancellationToken);
         if (stored is null)
+        {
+            // The token is not active. Either it never existed, or it was rotated already — and
+            // the second case is a replay: whoever holds a spent token is not the client that
+            // rotated it. Find the row to tell those apart, and end the whole session on a replay.
+            var spent = await refreshTokens.FindByTokenAsync(refreshToken, cancellationToken);
+            if (spent is not null && await refreshTokens.IsReplayedAsync(spent, cancellationToken))
+            {
+                await refreshTokens.RevokeFamilyAsync(spent.FamilyId, cancellationToken);
+                // Commit before throwing: a rolled-back revocation would leave the stolen token
+                // family alive, which is exactly what this branch exists to prevent.
+            }
+
             throw new IdentityAuthenticationException();
+        }
 
         var user = await users.FindByIdAsync(stored.UserId);
         if (user is null || !IsEnabled(user))

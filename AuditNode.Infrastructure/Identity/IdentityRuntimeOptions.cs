@@ -17,6 +17,28 @@ public sealed class IdentityRuntimeOptions
     public bool IsValid() =>
         !string.IsNullOrWhiteSpace(Issuer)
         && !string.IsNullOrWhiteSpace(Audience)
-        && !string.IsNullOrWhiteSpace(SigningKey)
-        && System.Text.Encoding.UTF8.GetByteCount(SigningKey) >= MinimumSigningKeyBytes;
+        && IsAcceptableSigningKey(SigningKey);
+
+    /// <summary>
+    /// Rejects keys that look like a placeholder rather than a secret.
+    ///
+    /// The template ships <c>replace-with-a-random-secret-of-at-least-32-bytes</c>, which passes a
+    /// length check while protecting nothing: every deployment that copied the template would
+    /// share the same signing key, so anyone could mint a valid token. The same applies to a key
+    /// made of one repeated character, which is what a lazy "generate something long" step
+    /// produces. Length alone cannot tell a real secret from either of these.
+    /// </summary>
+    public static bool IsAcceptableSigningKey(string? key)
+    {
+        if (string.IsNullOrWhiteSpace(key)) return false;
+        if (System.Text.Encoding.UTF8.GetByteCount(key) < MinimumSigningKeyBytes) return false;
+
+        // A placeholder marker anywhere in the key means it was never replaced.
+        if (key.Contains("replace", StringComparison.OrdinalIgnoreCase)) return false;
+
+        // One distinct character repeated is not a secret, whatever its length.
+        if (key.Distinct().Count() == 1) return false;
+
+        return true;
+    }
 }
