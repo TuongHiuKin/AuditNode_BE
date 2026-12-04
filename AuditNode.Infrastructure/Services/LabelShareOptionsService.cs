@@ -6,11 +6,29 @@ using Microsoft.EntityFrameworkCore;
 
 namespace AuditNode.Infrastructure.Services;
 
+/// <summary>
+/// Candidate users for sharing a label with.
+///
+/// Two rules keep this from being a directory search:
+///
+/// 1. The caller supplies a complete username or email address, not a fragment. The endpoint is
+///    reachable by anyone who owns a label, so prefix matching would let them page through every
+///    account in the system by typing one letter at a time.
+/// 2. The email address is never returned. It is an accepted way to identify the person to share
+///    with, not something to read back — otherwise typing an address confirms which accounts
+///    exist, and hands over an address the caller did not already know.
+///
+/// The admin console keeps its fuzzy search; that surface is restricted to SystemAdmin.
+/// </summary>
 public sealed class LabelShareOptionsService(
     AuditDbContext context,
     IIdentityAdminService identities,
     ICurrentUserService currentUser) : ILabelShareOptionsService
 {
+    /// <summary>
+    /// How many candidates the directory scan may consider. Exact matching means at most a handful
+    /// can match, so this is an upper bound on work, not a page size.
+    /// </summary>
     private const int DirectoryCandidateLimit = 100;
 
     public async Task<LabelShareOptionsDto?> GetAsync(
@@ -44,27 +62,21 @@ public sealed class LabelShareOptionsService(
                 0,
                 DirectoryCandidateLimit,
                 cancellationToken))
-            .Take(DirectoryCandidateLimit)
             .Where(user => user.Enabled &&
                            !string.Equals(user.Id, actorUserId, StringComparison.Ordinal))
-            .OrderBy(user => MatchRank(user, normalizedSearch))
-            .ThenBy(user => user.Username, StringComparer.OrdinalIgnoreCase)
+            // Exact only, case-insensitive: a username or a full email address, nothing else.
+            .Where(user => IsExactMatch(user, normalizedSearch))
+            .OrderBy(user => user.Username, StringComparer.OrdinalIgnoreCase)
             .Skip(Math.Clamp(first, 0, DirectoryCandidateLimit))
             .Take(Math.Clamp(max, 1, 20))
-            .Select(user => new LabelShareOptionUserDto(user.Id, user.Username, user.Email))
+            // Email is deliberately absent from the projection.
+            .Select(user => new LabelShareOptionUserDto(user.Id, user.Username))
             .ToList();
 
         return new LabelShareOptionsDto(users, sharesAllOwnerResources, warningCode);
     }
 
-    private static int MatchRank(IdentityAdminUserDto user, string search)
-    {
-        if (string.Equals(user.Username, search, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(user.Email, search, StringComparison.OrdinalIgnoreCase))
-            return 0;
-        if (user.Username.StartsWith(search, StringComparison.OrdinalIgnoreCase) ||
-            (user.Email?.StartsWith(search, StringComparison.OrdinalIgnoreCase) ?? false))
-            return 1;
-        return 2;
-    }
+    private static bool IsExactMatch(IdentityAdminUserDto user, string search) =>
+        string.Equals(user.Username, search, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(user.Email, search, StringComparison.OrdinalIgnoreCase);
 }

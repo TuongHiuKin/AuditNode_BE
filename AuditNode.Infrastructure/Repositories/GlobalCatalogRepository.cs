@@ -143,7 +143,8 @@ public sealed class GlobalCatalogRepository(
         if (row is null) return null;
         var view = row.OwnerUserId == userId ? CatalogView.Mine : CatalogView.Shared;
         var access = (await ServerAccessAsync(userId, view, utcNow, [row], cancellationToken))[row.Id];
-        var labels = await ServerLabelsAsync([row.Id], cancellationToken);
+        var labels = await ServerLabelsAsync([row.Id], view,
+            new Dictionary<Guid, Guid[]> { [row.Id] = access.SharedLabelIds.ToArray() }, cancellationToken);
         var applications = await ServerApplicationsAsync(userId, view, utcNow, [row.Id], cancellationToken);
         return new ServerResponseDto
         {
@@ -164,7 +165,8 @@ public sealed class GlobalCatalogRepository(
         if (row is null) return null;
         var view = row.OwnerUserId == userId ? CatalogView.Mine : CatalogView.Shared;
         var access = (await ApplicationAccessAsync(userId, view, utcNow, [row], cancellationToken))[row.Id];
-        var labels = await ApplicationLabelsAsync([row.Id], cancellationToken);
+        var labels = await ApplicationLabelsAsync([row.Id], view,
+            new Dictionary<Guid, Guid[]> { [row.Id] = access.SharedLabelIds.ToArray() }, cancellationToken);
         var servers = await ApplicationServersAsync(userId, view, utcNow, [row.Id], cancellationToken);
         return new ApplicationResponseDto
         {
@@ -223,7 +225,7 @@ public sealed class GlobalCatalogRepository(
                 server.OsType, server.Environment, server.Datacenter != null ? server.Datacenter.Name : string.Empty, server.Status))
             .ToListAsync(cancellationToken);
         var access = await ServerAccessAsync(userId, view, utcNow, rows, cancellationToken);
-        var labels = await ServerLabelsAsync(rows.Select(row => row.Id).ToArray(), cancellationToken);
+        var labels = await ServerLabelsAsync(rows.Select(row => row.Id).ToArray(), view, SharedLabelMap(access), cancellationToken);
         var applications = await ServerApplicationsAsync(userId, view, utcNow, rows.Select(row => row.Id).ToArray(), cancellationToken);
         return rows.Select(row => new ServerResponseDto
         {
@@ -246,7 +248,7 @@ public sealed class GlobalCatalogRepository(
                 application.AppName, application.OwnerTeam, application.Risk, application.Icon, application.TechStack))
             .ToListAsync(cancellationToken);
         var access = await ApplicationAccessAsync(userId, view, utcNow, rows, cancellationToken);
-        var labels = await ApplicationLabelsAsync(rows.Select(row => row.Id).ToArray(), cancellationToken);
+        var labels = await ApplicationLabelsAsync(rows.Select(row => row.Id).ToArray(), view, SharedLabelMap(access), cancellationToken);
         var servers = await ApplicationServersAsync(userId, view, utcNow, rows.Select(row => row.Id).ToArray(), cancellationToken);
         return rows.Select(row => new ApplicationResponseDto
         {
@@ -277,12 +279,35 @@ public sealed class GlobalCatalogRepository(
             authorized = authorized.Where(server => server.OwnerUserId == normalizedOwnerUserId);
         if (!string.IsNullOrWhiteSpace(normalizedLabelKey))
         {
-            authorized = authorized.Where(server =>
-                context.ServerLabels.IgnoreQueryFilters().Any(link =>
-                    link.ServerId == server.Id &&
-                    link.OwnerUserId == server.OwnerUserId &&
-                    link.Label != null && link.Label.Key == normalizedLabelKey &&
-                    (string.IsNullOrWhiteSpace(normalizedLabelValue) || link.Label.Value == normalizedLabelValue)));
+            // In the shared view the filter must only match labels the owner granted. Matching on
+            // any label would turn the filter into an oracle: type a key, and whether the row comes
+            // back tells you the owner has it — even though the label itself stays hidden.
+            //
+            // The two views get separate predicates rather than one guarded by a null check: EF
+            // cannot translate "this captured queryable is null" into SQL.
+            if (query.View == CatalogView.Shared)
+            {
+                var grantedLabels = context.LabelGrants.IgnoreQueryFilters().AsNoTracking()
+                    .Where(grant => grant.GranteeUserId == userId && grant.RevokedAt == null)
+                    .Select(grant => grant.LabelId);
+
+                authorized = authorized.Where(server =>
+                    context.ServerLabels.IgnoreQueryFilters().Any(link =>
+                        link.ServerId == server.Id &&
+                        link.OwnerUserId == server.OwnerUserId &&
+                        link.Label != null && link.Label.Key == normalizedLabelKey &&
+                        grantedLabels.Contains(link.LabelId) &&
+                        (string.IsNullOrWhiteSpace(normalizedLabelValue) || link.Label.Value == normalizedLabelValue)));
+            }
+            else
+            {
+                authorized = authorized.Where(server =>
+                    context.ServerLabels.IgnoreQueryFilters().Any(link =>
+                        link.ServerId == server.Id &&
+                        link.OwnerUserId == server.OwnerUserId &&
+                        link.Label != null && link.Label.Key == normalizedLabelKey &&
+                        (string.IsNullOrWhiteSpace(normalizedLabelValue) || link.Label.Value == normalizedLabelValue)));
+            }
         }
         if (cursor is not null)
         {
@@ -311,7 +336,7 @@ public sealed class GlobalCatalogRepository(
         if (hasNext) rows.RemoveAt(rows.Count - 1);
 
         var access = await ServerAccessAsync(userId, query.View, utcNow, rows, cancellationToken);
-        var labels = await ServerLabelsAsync(rows.Select(row => row.Id).ToArray(), cancellationToken);
+        var labels = await ServerLabelsAsync(rows.Select(row => row.Id).ToArray(), query.View, SharedLabelMap(access), cancellationToken);
         var applications = await ServerApplicationsAsync(userId, query.View, utcNow, rows.Select(row => row.Id).ToArray(), cancellationToken);
         var items = rows.Select(row =>
         {
@@ -358,12 +383,31 @@ public sealed class GlobalCatalogRepository(
             authorized = authorized.Where(application => application.OwnerUserId == normalizedOwnerUserId);
         if (!string.IsNullOrWhiteSpace(normalizedLabelKey))
         {
-            authorized = authorized.Where(application =>
-                context.ApplicationLabels.IgnoreQueryFilters().Any(link =>
-                    link.ApplicationId == application.Id &&
-                    link.OwnerUserId == application.OwnerUserId &&
-                    link.Label != null && link.Label.Key == normalizedLabelKey &&
-                    (string.IsNullOrWhiteSpace(normalizedLabelValue) || link.Label.Value == normalizedLabelValue)));
+            // Same reason as the server filter, and the same split: a shared caller must not be able
+            // to probe for labels the owner kept private by watching which rows come back.
+            if (query.View == CatalogView.Shared)
+            {
+                var grantedLabels = context.LabelGrants.IgnoreQueryFilters().AsNoTracking()
+                    .Where(grant => grant.GranteeUserId == userId && grant.RevokedAt == null)
+                    .Select(grant => grant.LabelId);
+
+                authorized = authorized.Where(application =>
+                    context.ApplicationLabels.IgnoreQueryFilters().Any(link =>
+                        link.ApplicationId == application.Id &&
+                        link.OwnerUserId == application.OwnerUserId &&
+                        link.Label != null && link.Label.Key == normalizedLabelKey &&
+                        grantedLabels.Contains(link.LabelId) &&
+                        (string.IsNullOrWhiteSpace(normalizedLabelValue) || link.Label.Value == normalizedLabelValue)));
+            }
+            else
+            {
+                authorized = authorized.Where(application =>
+                    context.ApplicationLabels.IgnoreQueryFilters().Any(link =>
+                        link.ApplicationId == application.Id &&
+                        link.OwnerUserId == application.OwnerUserId &&
+                        link.Label != null && link.Label.Key == normalizedLabelKey &&
+                        (string.IsNullOrWhiteSpace(normalizedLabelValue) || link.Label.Value == normalizedLabelValue)));
+            }
         }
         if (cursor is not null)
         {
@@ -391,7 +435,7 @@ public sealed class GlobalCatalogRepository(
         if (hasNext) rows.RemoveAt(rows.Count - 1);
 
         var access = await ApplicationAccessAsync(userId, query.View, utcNow, rows, cancellationToken);
-        var labels = await ApplicationLabelsAsync(rows.Select(row => row.Id).ToArray(), cancellationToken);
+        var labels = await ApplicationLabelsAsync(rows.Select(row => row.Id).ToArray(), query.View, SharedLabelMap(access), cancellationToken);
         var servers = await ApplicationServersAsync(userId, query.View, utcNow, rows.Select(row => row.Id).ToArray(), cancellationToken);
         var items = rows.Select(row =>
         {
@@ -771,26 +815,59 @@ public sealed class GlobalCatalogRepository(
         });
     }
 
-    private async Task<Dictionary<Guid, List<LabelDto>>> ServerLabelsAsync(Guid[] ids, CancellationToken cancellationToken)
+    /// <summary>
+    /// Labels to show for a set of servers.
+    ///
+    /// In the shared view the owner has disclosed only the labels they granted, so anything else on
+    /// the resource must stay hidden: returning every label would publish the owner's taxonomy —
+    /// team names, cost centres, environment markers — to anyone the resource was shared with.
+    /// The owner's own view is unfiltered, because there is nothing to withhold from them.
+    /// </summary>
+    private async Task<Dictionary<Guid, List<LabelDto>>> ServerLabelsAsync(
+        Guid[] ids,
+        CatalogView view,
+        IReadOnlyDictionary<Guid, Guid[]> sharedLabelIds,
+        CancellationToken cancellationToken)
     {
         if (ids.Length == 0) return [];
         var rows = await context.ServerLabels.IgnoreQueryFilters().AsNoTracking()
             .Where(link => ids.Contains(link.ServerId) && link.Label != null)
-            .Select(link => new LabelValueRow(link.ServerId, link.Label!.Key, link.Label.Value))
+            .Select(link => new LabelValueRow(link.ServerId, link.LabelId, link.Label!.Key, link.Label.Value))
             .ToListAsync(cancellationToken);
-        return rows.GroupBy(row => row.ResourceId).ToDictionary(
-            group => group.Key,
-            group => group.Select(row => new LabelDto { Key = row.Key, Value = row.Value }).ToList());
+        return Visible(rows, view, sharedLabelIds);
     }
 
-    private async Task<Dictionary<Guid, List<LabelDto>>> ApplicationLabelsAsync(Guid[] ids, CancellationToken cancellationToken)
+    /// <summary>Same rule as <see cref="ServerLabelsAsync"/>: shared view sees granted labels only.</summary>
+    private async Task<Dictionary<Guid, List<LabelDto>>> ApplicationLabelsAsync(
+        Guid[] ids,
+        CatalogView view,
+        IReadOnlyDictionary<Guid, Guid[]> sharedLabelIds,
+        CancellationToken cancellationToken)
     {
         if (ids.Length == 0) return [];
         var rows = await context.ApplicationLabels.IgnoreQueryFilters().AsNoTracking()
             .Where(link => ids.Contains(link.ApplicationId) && link.Label != null)
-            .Select(link => new LabelValueRow(link.ApplicationId, link.Label!.Key, link.Label.Value))
+            .Select(link => new LabelValueRow(link.ApplicationId, link.LabelId, link.Label!.Key, link.Label.Value))
             .ToListAsync(cancellationToken);
-        return rows.GroupBy(row => row.ResourceId).ToDictionary(
+        return Visible(rows, view, sharedLabelIds);
+    }
+
+    /// <summary>
+    /// Drops rows the caller may not see. A resource missing from the shared map is one whose
+    /// access row carried no grants, so nothing on it is visible rather than everything.
+    /// </summary>
+    private static Dictionary<Guid, List<LabelDto>> Visible(
+        List<LabelValueRow> rows,
+        CatalogView view,
+        IReadOnlyDictionary<Guid, Guid[]> sharedLabelIds)
+    {
+        var visible = view == CatalogView.Mine
+            ? rows
+            : rows.Where(row =>
+                sharedLabelIds.TryGetValue(row.ResourceId, out var allowed) &&
+                allowed.Contains(row.LabelId)).ToList();
+
+        return visible.GroupBy(row => row.ResourceId).ToDictionary(
             group => group.Key,
             group => group.Select(row => new LabelDto { Key = row.Key, Value = row.Value }).ToList());
     }
@@ -874,6 +951,12 @@ public sealed class GlobalCatalogRepository(
             permission == LabelEffectivePermission.Editor ? CatalogCapabilities.Editor : CatalogCapabilities.Viewer);
     }
 
+    /// <summary>Projects "resource → access row" into "resource → granted label ids".</summary>
+    private static Dictionary<Guid, Guid[]> SharedLabelMap(IReadOnlyDictionary<Guid, AccessRow> access) =>
+        access.ToDictionary(
+            pair => pair.Key,
+            pair => pair.Value.SharedLabelIds.ToArray());
+
     private static AccessRow AggregateReadOnly(IEnumerable<AccessRow> values)
     {
         var rows = values.ToList();
@@ -890,7 +973,7 @@ public sealed class GlobalCatalogRepository(
     private sealed record SearchRow(Guid Id, string OwnerUserId, string Type, string Title, string Subtitle, string MatchReason);
     private sealed record ResourceRow(Guid Id, string OwnerUserId);
     private sealed record ResourceLabelRow(Guid ResourceId, Guid LabelId);
-    private sealed record LabelValueRow(Guid ResourceId, string Key, string Value);
+    private sealed record LabelValueRow(Guid ResourceId, Guid LabelId, string Key, string Value);
     private sealed record GrantRow(Guid LabelId, string OwnerUserId, string Permission, string LabelKind);
     private sealed record AccessRow(LabelEffectivePermission Permission, IReadOnlyList<Guid> SharedLabelIds, LabelAccessCapabilities Capabilities);
     private sealed record ServerApplicationRow(Guid ServerId, Guid PortMappingId, Guid ApplicationId, string AppCode, string AppName, string OwnerTeam, int PortNumber, string Protocol);
