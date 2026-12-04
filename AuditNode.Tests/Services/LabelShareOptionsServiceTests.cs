@@ -12,57 +12,38 @@ namespace AuditNode.Tests.Services;
 public sealed class LabelShareOptionsServiceTests
 {
     /// <summary>
-    /// Only a complete username or a complete email address matches. Prefix and substring matching
-    /// would let the owner of any label page through the whole account directory one letter at a
-    /// time, so "team-alice" and "alice.ops" must not come back when the caller typed "alice".
+    /// The service keeps two rules of its own — drop the actor, drop disabled accounts — and hands
+    /// the matching to the identity layer, which is the only place that can compare against the
+    /// normalised columns. Stubbing the lookup with a mixed set is what makes those two rules
+    /// observable; the matching itself is tested where it lives.
     /// </summary>
     [Fact]
-    public async Task Owner_receives_only_enabled_exactly_matching_users_and_never_self()
+    public async Task Results_exclude_the_actor_and_disabled_accounts()
     {
         await using var context = Context();
         var label = Label("owner");
         context.Labels.Add(label);
         await context.SaveChangesAsync();
 
-        var candidates = new[]
-        {
-            new IdentityAdminUserDto("substring", "team-alice", "team-alice@example.test", true),
-            new IdentityAdminUserDto("prefix", "alice.ops", "alice.ops@example.test", true),
-            new IdentityAdminUserDto("exact-name", "Alice", "alice@example.test", true),
-            // Owned by the actor, so the "never self" rule is what removes it.
-            new IdentityAdminUserDto("owner", "alice", "self@example.test", true),
-            new IdentityAdminUserDto("disabled", "alice", "disabled@example.test", false),
-        };
-
         var identities = new Mock<IIdentityAdminService>();
-        identities.Setup(service => service.ListUsersAsync(
-                It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(candidates);
+        identities.Setup(service => service.FindUsersByExactIdentityAsync(
+                It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(
+            [
+                // Owned by the actor, so the "never self" rule is what removes it.
+                new IdentityAdminUserDto("owner", "alice", "self@example.test", true),
+                new IdentityAdminUserDto("disabled", "alice", "disabled@example.test", false),
+                new IdentityAdminUserDto("other", "alice", "other@example.test", true),
+            ]);
 
-        var byUsername = await Service(context, identities.Object, "owner")
+        var result = await Service(context, identities.Object, "owner")
             .GetAsync(label.Id, "alice", 0, 20);
 
-        byUsername.Should().NotBeNull();
-        byUsername!.Users.Select(user => user.Id).Should().Equal("exact-name");
-        byUsername.SharesAllOwnerResources.Should().BeFalse();
-
-        // A complete address matches too. A fragment of one does not, which is what stops the
-        // endpoint from confirming whether an address exists.
-        var byEmail = await Service(context, identities.Object, "owner")
-            .GetAsync(label.Id, "alice@example.test", 0, 20);
-
-        byEmail!.Users.Select(user => user.Id).Should().Equal("exact-name");
-
-        var byFragment = await Service(context, identities.Object, "owner")
-            .GetAsync(label.Id, "alice@example", 0, 20);
-
-        byFragment!.Users.Should().BeEmpty();
+        result.Should().NotBeNull();
+        result!.Users.Select(user => user.Id).Should().Equal("other");
+        result.SharesAllOwnerResources.Should().BeFalse();
     }
 
-    /// <summary>
-    /// The response must not carry the address back. It is accepted as input to identify the person,
-    /// but echoing it confirms which accounts exist and reveals an address the caller did not know.
-    /// </summary>
     [Fact]
     public async Task The_email_address_is_never_returned()
     {
@@ -71,7 +52,7 @@ public sealed class LabelShareOptionsServiceTests
         context.Labels.Add(label);
         await context.SaveChangesAsync();
         var identities = new Mock<IIdentityAdminService>();
-        identities.Setup(service => service.ListUsersAsync("alice", 0, 100, It.IsAny<CancellationToken>()))
+        identities.Setup(service => service.FindUsersByExactIdentityAsync("alice", It.IsAny<CancellationToken>()))
             .ReturnsAsync([new("exact", "alice", "alice@example.test", true)]);
 
         var result = await Service(context, identities.Object, "owner")
@@ -101,6 +82,54 @@ public sealed class LabelShareOptionsServiceTests
     }
 
     [Fact]
+    public async Task A_different_case_finds_the_same_person()
+    {
+        await using var context = Context();
+        var label = Label("owner");
+        context.Labels.Add(label);
+        await context.SaveChangesAsync();
+
+        // The lookup itself is case-insensitive; this pins that the service does not narrow the
+        // result afterwards with an ordinal comparison, which is what made "Alice" return nothing
+        // when the account was "alice".
+        var identities = new Mock<IIdentityAdminService>();
+        identities.Setup(service => service.FindUsersByExactIdentityAsync("Alice", It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new("id-alice", "alice", "alice@example.test", true)]);
+
+        var result = await Service(context, identities.Object, "owner")
+            .GetAsync(label.Id, "Alice", 0, 20);
+
+        result!.Users.Select(user => user.Username).Should().Equal("alice");
+    }
+
+    /// <summary>
+    /// The directory scan behind the old implementation took the first hundred substring matches
+    /// and filtered them afterwards, so a short username could be pushed out of the window by a
+    /// crowd of longer names containing the same letters. An exact lookup has no window to fall out
+    /// of; this pins that the term reaches it untouched.
+    /// </summary>
+    [Fact]
+    public async Task A_short_username_is_found_even_with_many_similar_names()
+    {
+        await using var context = Context();
+        var label = Label("owner");
+        context.Labels.Add(label);
+        await context.SaveChangesAsync();
+
+        var identities = new Mock<IIdentityAdminService>();
+        identities.Setup(service => service.FindUsersByExactIdentityAsync("bob", It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new("id-bob", "bob", "bob@example.test", true)]);
+
+        var result = await Service(context, identities.Object, "owner")
+            .GetAsync(label.Id, "bob", 0, 20);
+
+        result!.Users.Select(user => user.Username).Should().Equal("bob");
+        identities.Verify(
+            service => service.FindUsersByExactIdentityAsync("bob", It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Fact]
     public async Task Owner_label_returns_explicit_all_owner_resources_warning_metadata()
     {
         await using var context = Context();
@@ -108,7 +137,7 @@ public sealed class LabelShareOptionsServiceTests
         context.Labels.Add(label);
         await context.SaveChangesAsync();
         var identities = new Mock<IIdentityAdminService>();
-        identities.Setup(service => service.ListUsersAsync("alice", 0, 100, It.IsAny<CancellationToken>()))
+        identities.Setup(service => service.FindUsersByExactIdentityAsync("alice", It.IsAny<CancellationToken>()))
             .ReturnsAsync([]);
 
         var result = await Service(context, identities.Object, "owner")
@@ -128,7 +157,7 @@ public sealed class LabelShareOptionsServiceTests
         var identities = new Mock<IIdentityAdminService>();
         // Every candidate matches exactly, which is what lets the cap be the only thing that
         // limits the result. Distinct addresses so the email branch of the match also applies.
-        identities.Setup(service => service.ListUsersAsync("user", 0, 100, It.IsAny<CancellationToken>()))
+        identities.Setup(service => service.FindUsersByExactIdentityAsync("user", It.IsAny<CancellationToken>()))
             .ReturnsAsync(Enumerable.Range(0, 50)
                 .Select(index => new IdentityAdminUserDto(
                     $"id-{index}", "user", $"user{index}@example.test", true))

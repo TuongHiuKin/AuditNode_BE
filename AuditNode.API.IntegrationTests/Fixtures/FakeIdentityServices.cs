@@ -35,6 +35,10 @@ public sealed class FakeIdentityServices : IIdentityAuthService, IIdentityAdminS
     public Task<IReadOnlyList<IdentityAdminUserDto>> ListUsersAsync(string? search, int first, int max, CancellationToken cancellationToken = default) =>
         Task.FromResult<IReadOnlyList<IdentityAdminUserDto>>([]);
 
+    public Task<IReadOnlyList<IdentityAdminUserDto>> FindUsersByExactIdentityAsync(
+        string identifier, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<IdentityAdminUserDto>>([]);
+
     public Task SetEnabledAsync(string userId, bool enabled, CancellationToken cancellationToken = default) => Task.CompletedTask;
     public Task CreateUserAsync(CreateIdentityAdminUserDto request, CancellationToken cancellationToken = default) => Task.CompletedTask;
     public Task SetSystemAdminAsync(string userId, bool enabled, CancellationToken cancellationToken = default) => Task.CompletedTask;

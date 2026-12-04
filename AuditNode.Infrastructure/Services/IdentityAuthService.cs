@@ -193,6 +193,44 @@ public sealed class IdentityAuthService(
 
     // ---------------- administration ----------------
 
+    /// <summary>
+    /// Exact, case-insensitive lookup by username or email.
+    ///
+    /// The normalised columns are what Identity itself compares on sign-in, so "Alice" and "alice"
+    /// resolve to the same row here without depending on a database collation — PostgreSQL's
+    /// Contains is case-sensitive, which is why the previous version could not find "alice" from
+    /// "Alice" even though it looked like it did.
+    /// </summary>
+    public async Task<IReadOnlyList<IdentityAdminUserDto>> FindUsersByExactIdentityAsync(
+        string identifier, CancellationToken cancellationToken = default)
+    {
+        var needle = identifier.Trim();
+        if (needle.Length == 0) return [];
+
+        var normalizedName = users.NormalizeName(needle);
+        var normalizedEmail = users.NormalizeEmail(needle);
+
+        var matches = users.Users
+            .Where(user =>
+                user.NormalizedUserName == normalizedName ||
+                (user.NormalizedEmail != null && user.NormalizedEmail == normalizedEmail))
+            .OrderBy(user => user.UserName)
+            .Take(2)
+            .ToList();
+
+        var result = new List<IdentityAdminUserDto>(matches.Count);
+        foreach (var user in matches)
+        {
+            result.Add(new IdentityAdminUserDto(
+                user.Id,
+                user.UserName ?? string.Empty,
+                user.Email,
+                IsEnabled(user),
+                await users.IsInRoleAsync(user, SystemAdminRole)));
+        }
+        return result;
+    }
+
     public async Task<IReadOnlyList<IdentityAdminUserDto>> ListUsersAsync(
         string? search, int first, int max, CancellationToken cancellationToken = default)
     {
