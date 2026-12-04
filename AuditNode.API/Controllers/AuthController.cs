@@ -81,6 +81,13 @@ public sealed class AuthController : ControllerBase
         {
             return Conflict(new { error = "Username or email already exists." });
         }
+        catch (IdentityValidationException exception)
+        {
+            // 400 with the field map: the client shows the message next to the offending input
+            // instead of a generic "registration failed".
+            return ValidationProblem(new ValidationProblemDetails(
+                exception.Errors.ToDictionary(pair => pair.Key, pair => pair.Value)));
+        }
         catch (IdentityConfigurationException)
         {
             return StatusCode(StatusCodes.Status500InternalServerError,

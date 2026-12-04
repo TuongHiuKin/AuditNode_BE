@@ -29,6 +29,7 @@ public sealed class AdminUsersController(IIdentityAdminService identities, ILogg
             return NoContent();
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { logger.LogWarning("Identity administration request canceled; destructive mutations complete safety verification before cancellation propagates."); throw; }
+        catch (IdentityAuthenticationException) { return NotFound(new { error = "No user with that id exists." }); }
         catch (IdentityConflictException exception) { logger.LogWarning(exception, "Identity administration mutation rejected by invariant."); return Conflict(new { error = "The last SystemAdmin cannot be disabled." }); }
         catch (IdentityProtectedException exception) { logger.LogWarning(exception, "Protected identity mutation rejected."); return Conflict(new { error = "The emergency SystemAdmin cannot be modified through AuditNode." }); }
         catch (IdentityMutationLockUnavailableException exception) { return MutationUnavailable(exception, "Identity administration is busy. Retry later."); }
@@ -48,6 +49,7 @@ public sealed class AdminUsersController(IIdentityAdminService identities, ILogg
             return StatusCode(StatusCodes.Status201Created);
         }
         catch (IdentityConflictException) { return Conflict(new { error = "The username or email already exists." }); }
+        catch (IdentityValidationException exception) { return ValidationProblem(new ValidationProblemDetails(exception.Errors.ToDictionary(pair => pair.Key, pair => pair.Value))); }
         catch (IdentityConfigurationException) { return StatusCode(500, new { error = "Identity administration is not configured correctly." }); }
         catch (IdentityUpstreamUnavailableException) { return StatusCode(503, new { error = "Identity administration is unavailable." }); }
     }
@@ -64,6 +66,7 @@ public sealed class AdminUsersController(IIdentityAdminService identities, ILogg
             return NoContent();
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { logger.LogWarning("Identity administration request canceled; destructive mutations complete safety verification before cancellation propagates."); throw; }
+        catch (IdentityAuthenticationException) { return NotFound(new { error = "No user with that id exists." }); }
         catch (IdentityConflictException exception) { logger.LogWarning(exception, "Identity administration mutation rejected by invariant."); return Conflict(new { error = "The last SystemAdmin cannot be revoked." }); }
         catch (IdentityProtectedException exception) { logger.LogWarning(exception, "Protected identity mutation rejected."); return Conflict(new { error = "The emergency SystemAdmin cannot be modified through AuditNode." }); }
         catch (IdentityMutationLockUnavailableException exception) { return MutationUnavailable(exception, "Identity administration is busy. Retry later."); }

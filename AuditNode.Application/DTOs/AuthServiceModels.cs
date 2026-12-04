@@ -24,6 +24,25 @@ public sealed class IdentityConfigurationException : Exception
     public IdentityConfigurationException(string message) : base(message) { }
 }
 
+/// <summary>
+/// The request reached the identity layer but the data itself was refused — a weak password, a
+/// malformed username, a duplicate email. Distinct from an authentication failure, which is
+/// about credentials not matching, and from a conflict on an existing row.
+///
+/// The field map matters: answering "invalid request" without saying which field is wrong forces
+/// the client to guess, so the map is carried through to the response body.
+/// </summary>
+public sealed class IdentityValidationException : Exception
+{
+    public IdentityValidationException(IReadOnlyDictionary<string, string[]> errors)
+        : base("Identity data failed validation.")
+    {
+        Errors = errors;
+    }
+
+    public IReadOnlyDictionary<string, string[]> Errors { get; }
+}
+
 public sealed class IdentityUpstreamUnavailableException : Exception
 {
     public IdentityUpstreamUnavailableException() : base("Identity service is unavailable.") { }

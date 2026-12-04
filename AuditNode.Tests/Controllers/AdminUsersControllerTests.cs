@@ -17,6 +17,59 @@ public class AdminUsersControllerTests
         typeof(AdminUsersController).GetCustomAttributes(typeof(AuthorizeAttribute), true).Cast<AuthorizeAttribute>()
             .Should().ContainSingle(x => x.Policy == "SystemAdminOnly");
 
+    /// <summary>
+    /// An unknown id is a missing resource. Before this, the service threw an authentication
+    /// exception that the controller did not catch, so the request surfaced as a 500.
+    /// </summary>
+    [Fact]
+    public async Task Status_returns_404_when_the_user_does_not_exist()
+    {
+        var identity = new Mock<IIdentityAdminService>();
+        identity.Setup(x => x.SetEnabledAsync(It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new IdentityAuthenticationException());
+        var controller = new AdminUsersController(identity.Object, NullLogger<AdminUsersController>.Instance);
+
+        var result = await controller.Status(Guid.NewGuid().ToString(), new UpdateIdentityStatus(false), default);
+
+        result.Should().BeOfType<NotFoundObjectResult>();
+    }
+
+    [Fact]
+    public async Task Roles_returns_404_when_the_user_does_not_exist()
+    {
+        var identity = new Mock<IIdentityAdminService>();
+        identity.Setup(x => x.SetSystemAdminAsync(It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new IdentityAuthenticationException());
+        var controller = new AdminUsersController(identity.Object, NullLogger<AdminUsersController>.Instance);
+
+        var result = await controller.Roles(Guid.NewGuid().ToString(), new UpdateSystemAdminRole(true), default);
+
+        result.Should().BeOfType<NotFoundObjectResult>();
+    }
+
+    /// <summary>
+    /// A weak password must answer 400 with the offending field named, not 500 and not a bare
+    /// "invalid request".
+    /// </summary>
+    [Fact]
+    public async Task Create_maps_identity_validation_to_a_400_with_field_errors()
+    {
+        var identity = new Mock<IIdentityAdminService>();
+        identity.Setup(x => x.CreateUserAsync(It.IsAny<CreateIdentityAdminUserDto>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new IdentityValidationException(new Dictionary<string, string[]>
+            {
+                ["password"] = ["Passwords must be at least 8 characters."],
+            }));
+        var controller = new AdminUsersController(identity.Object, NullLogger<AdminUsersController>.Instance);
+
+        var result = await controller.Create(new("user", "user@example.com", "short"), default);
+
+        var bad = result.Should().BeOfType<BadRequestObjectResult>().Subject;
+        bad.StatusCode.Should().Be(400);
+        var problem = bad.Value.Should().BeOfType<ValidationProblemDetails>().Subject;
+        problem.Errors.Should().ContainKey("password");
+    }
+
     [Fact]
     public async Task Create_maps_identity_conflict_without_exposing_upstream_details()
     {

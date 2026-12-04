@@ -14,12 +14,15 @@ public sealed class LoginRequestDto
 public sealed class RegisterRequestDto
 {
     [Required]
+    [MaxLength(FieldLimits.Short)]
     public string Username { get; set; } = string.Empty;
 
     [Required]
     [EmailAddress]
+    [MaxLength(FieldLimits.Email)]
     public string Email { get; set; } = string.Empty;
 
     [Required]
+    [MaxLength(FieldLimits.Password)]
     public string Password { get; set; } = string.Empty;
 }
