@@ -34,11 +34,13 @@ public static class SafeArchive
         {
             // Buffering is bounded by MaxUncompressedBytes + 1 below, so this cannot grow without
             // limit either.
+            //
+            // The upload is borrowed, not owned: the caller still holds it and may dispose of it
+            // (or, in the controller's case, still be inside its `await using`). Disposing it here
+            // closed the request body before the workbook reader could read it, which is why a
+            // corrupt upload answered 500 instead of 400.
             var buffered = new MemoryStream();
-            await using (upload)
-            {
-                await CopyBoundedAsync(upload, buffered, MaxUncompressedBytes + 1, cancellationToken);
-            }
+            await CopyBoundedAsync(upload, buffered, MaxUncompressedBytes + 1, cancellationToken);
             buffered.Position = 0;
             upload = buffered;
         }
@@ -69,8 +71,13 @@ public static class SafeArchive
                 total += MeasureBounded(entryStream, MaxUncompressedBytes - total);
             }
         }
-        catch (InvalidDataException)
+        catch (Exception exception) when (exception is InvalidDataException or IOException or ArgumentException)
         {
+            // ZipArchive reports a malformed archive as any of these depending on how far it got:
+            // InvalidDataException for a bad signature, IOException for a truncated stream, and
+            // ArgumentException for a nonsensical entry header. All three mean the same thing to
+            // the caller — this is not a workbook we can read — and none of them should escape as a
+            // server error.
             throw new UnsafeArchiveException("The uploaded file is not a readable .xlsx workbook.");
         }
     }
