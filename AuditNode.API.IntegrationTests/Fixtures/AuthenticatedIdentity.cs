@@ -100,8 +100,35 @@ public static class AuthenticatedIdentity
         await context.SaveChangesAsync();
     }
 
-    /// <summary>Disables the account the way the admin endpoint does: a lockout far in the future.</summary>
+    /// <summary>Disables the account the way the admin endpoint does: the flag and the stamp move together.</summary>
     public static async Task SetLockedOutAsync(this AuditNodeWebApplicationFactory factory, string subject)
+    {
+        await factory.UpdateUserAsync(subject, user =>
+        {
+            user.IsDisabled = true;
+            return true;
+        }, rotateStamp: true);
+    }
+
+    /// <summary>
+    /// Sets LockoutEnd exactly as Identity does after too many wrong passwords: the account-level
+    /// throttle, not the administrative flag. Kept separate so a test can prove the two are not
+    /// treated the same.
+    /// </summary>
+    public static Task SetLockoutEndAsync(
+        this AuditNodeWebApplicationFactory factory, string subject, DateTimeOffset until) =>
+        factory.UpdateUserAsync(subject, user =>
+        {
+            user.LockoutEnd = until;
+            user.LockoutEnabled = true;
+            return true;
+        });
+
+    private static async Task UpdateUserAsync(
+        this AuditNodeWebApplicationFactory factory,
+        string subject,
+        Func<AppUser, bool> change,
+        bool rotateStamp = false)
     {
         using var scope = factory.Services.CreateScope();
         var users = scope.ServiceProvider.GetRequiredService<UserManager<AppUser>>();
@@ -109,11 +136,9 @@ public static class AuthenticatedIdentity
         var user = await users.FindByIdAsync(subject)
             ?? throw new InvalidOperationException($"No identity '{subject}'.");
 
-        // Mirrors what SetEnabledAsync does: the flag and the stamp move together, which is what
-        // makes an already-issued token stop working instead of surviving until it expires.
-        user.IsDisabled = true;
-        await users.UpdateSecurityStampAsync(user);
-        await users.UpdateAsync(user);
+        if (!change(user)) return;
+        if (rotateStamp) await users.UpdateSecurityStampAsync(user);
+        else await users.UpdateAsync(user);
     }
 
     /// <summary>Rotates the stamp, which is how a forced sign-out is expressed.</summary>

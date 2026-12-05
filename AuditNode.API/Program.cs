@@ -152,7 +152,11 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
                     return;
                 }
 
-                if (await userManager.IsLockedOutAsync(user))
+                // Administrative disablement, not LockoutEnd. Identity writes LockoutEnd when it
+                // throttles failed passwords, and that is something anyone who knows a username
+                // can trigger — honouring it here would let a stranger end the real user's session
+                // by guessing wrong ten times.
+                if (user.IsDisabled)
                 {
                     context.Fail("User is disabled.");
                     return;
@@ -291,8 +295,14 @@ builder.Services.AddIdentityCore<AppUser>(options =>
         options.User.RequireUniqueEmail = true;
         options.Password.RequiredLength = 8;
         options.Password.RequireNonAlphanumeric = false;
-        options.Lockout.AllowedForNewUsers = true;
-        options.Lockout.MaxFailedAccessAttempts = 10;
+
+        // Account-level lockout is deliberately off. It is the wrong shape of defence: it triggers
+        // on failures from anywhere, so knowing a username is enough to lock its owner out, and it
+        // does nothing about a distributed guess because the attacker simply waits it out. Failed
+        // attempts are budgeted per (address, username) in SignInThrottle instead, where an
+        // attacker can only spend their own budget.
+        options.Lockout.AllowedForNewUsers = false;
+        options.Lockout.MaxFailedAccessAttempts = int.MaxValue;
     })
     .AddRoles<IdentityRole>()
     .AddEntityFrameworkStores<AuditDbContext>()
