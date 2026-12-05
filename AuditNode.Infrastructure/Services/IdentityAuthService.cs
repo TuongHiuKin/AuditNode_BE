@@ -75,8 +75,10 @@ public sealed class IdentityAuthService(
 
     private void RegisterFailure(string? clientAddress, string username)
     {
-        if (throttle.RegisterFailure(clientAddress, username) is { } retryAfter)
-            throw new IdentityThrottledException(retryAfter);
+        // The failure is already recorded; a non-null delay only decides what the response says.
+        // Throwing here would surface the refusal as the cause of the sign-in failing, which it is
+        // not — the password was wrong.
+        _ = throttle.RegisterFailure(clientAddress, username);
     }
 
     public async Task RegisterAsync(RegisterRequestDto request, CancellationToken cancellationToken = default)
