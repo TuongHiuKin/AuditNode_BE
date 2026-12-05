@@ -287,9 +287,7 @@ public sealed class GlobalCatalogRepository(
             // cannot translate "this captured queryable is null" into SQL.
             if (query.View == CatalogView.Shared)
             {
-                var grantedLabels = context.LabelGrants.IgnoreQueryFilters().AsNoTracking()
-                    .Where(grant => grant.GranteeUserId == userId && grant.RevokedAt == null)
-                    .Select(grant => grant.LabelId);
+                var grantedLabels = GrantedLabelIds(userId, utcNow);
 
                 authorized = authorized.Where(server =>
                     context.ServerLabels.IgnoreQueryFilters().Any(link =>
@@ -387,9 +385,7 @@ public sealed class GlobalCatalogRepository(
             // to probe for labels the owner kept private by watching which rows come back.
             if (query.View == CatalogView.Shared)
             {
-                var grantedLabels = context.LabelGrants.IgnoreQueryFilters().AsNoTracking()
-                    .Where(grant => grant.GranteeUserId == userId && grant.RevokedAt == null)
-                    .Select(grant => grant.LabelId);
+                var grantedLabels = GrantedLabelIds(userId, utcNow);
 
                 authorized = authorized.Where(application =>
                     context.ApplicationLabels.IgnoreQueryFilters().Any(link =>
@@ -635,14 +631,35 @@ public sealed class GlobalCatalogRepository(
         }
         if (!string.IsNullOrWhiteSpace(normalizedLabelKey))
         {
-            serverEntities = serverEntities.Where(server => context.ServerLabels.IgnoreQueryFilters().Any(link =>
-                link.ServerId == server.Id && link.OwnerUserId == server.OwnerUserId && link.Label != null &&
-                link.Label.Key == normalizedLabelKey &&
-                (string.IsNullOrWhiteSpace(normalizedLabelValue) || link.Label.Value == normalizedLabelValue)));
-            applicationEntities = applicationEntities.Where(application => context.ApplicationLabels.IgnoreQueryFilters().Any(link =>
-                link.ApplicationId == application.Id && link.OwnerUserId == application.OwnerUserId && link.Label != null &&
-                link.Label.Key == normalizedLabelKey &&
-                (string.IsNullOrWhiteSpace(normalizedLabelValue) || link.Label.Value == normalizedLabelValue)));
+            // Same rule as the list endpoints, and it has to be applied here too: search is another
+            // way to ask "does this owner use label X", and leaving it unfiltered would answer that
+            // question for a shared caller no matter what the lists do.
+            if (query.View == CatalogView.Shared)
+            {
+                var granted = GrantedLabelIds(userId, utcNow);
+
+                serverEntities = serverEntities.Where(server => context.ServerLabels.IgnoreQueryFilters().Any(link =>
+                    link.ServerId == server.Id && link.OwnerUserId == server.OwnerUserId && link.Label != null &&
+                    link.Label.Key == normalizedLabelKey && granted.Contains(link.LabelId) &&
+                    (string.IsNullOrWhiteSpace(normalizedLabelValue) || link.Label.Value == normalizedLabelValue)));
+
+                applicationEntities = applicationEntities.Where(application => context.ApplicationLabels.IgnoreQueryFilters().Any(link =>
+                    link.ApplicationId == application.Id && link.OwnerUserId == application.OwnerUserId && link.Label != null &&
+                    link.Label.Key == normalizedLabelKey && granted.Contains(link.LabelId) &&
+                    (string.IsNullOrWhiteSpace(normalizedLabelValue) || link.Label.Value == normalizedLabelValue)));
+            }
+            else
+            {
+                serverEntities = serverEntities.Where(server => context.ServerLabels.IgnoreQueryFilters().Any(link =>
+                    link.ServerId == server.Id && link.OwnerUserId == server.OwnerUserId && link.Label != null &&
+                    link.Label.Key == normalizedLabelKey &&
+                    (string.IsNullOrWhiteSpace(normalizedLabelValue) || link.Label.Value == normalizedLabelValue)));
+
+                applicationEntities = applicationEntities.Where(application => context.ApplicationLabels.IgnoreQueryFilters().Any(link =>
+                    link.ApplicationId == application.Id && link.OwnerUserId == application.OwnerUserId && link.Label != null &&
+                    link.Label.Key == normalizedLabelKey &&
+                    (string.IsNullOrWhiteSpace(normalizedLabelValue) || link.Label.Value == normalizedLabelValue)));
+            }
         }
         serverEntities = serverEntities
             .Where(server => server.Hostname.ToLower().Contains(search) || server.IpAddress.ToLower().Contains(search));
@@ -950,6 +967,19 @@ public sealed class GlobalCatalogRepository(
             sharedLabelIds.Distinct().Order().ToArray(),
             permission == LabelEffectivePermission.Editor ? CatalogCapabilities.Editor : CatalogCapabilities.Viewer);
     }
+
+    /// <summary>
+    /// Label ids the caller may see, for the shared view.
+    ///
+    /// Expiry belongs in the predicate: a grant that ran out is not a grant, and without this an
+    /// expired share would keep answering filter questions about the owner's labels.
+    /// </summary>
+    private IQueryable<Guid> GrantedLabelIds(string userId, DateTime utcNow) =>
+        context.LabelGrants.IgnoreQueryFilters().AsNoTracking()
+            .Where(grant => grant.GranteeUserId == userId &&
+                            grant.RevokedAt == null &&
+                            (grant.ExpiresAt == null || grant.ExpiresAt > utcNow))
+            .Select(grant => grant.LabelId);
 
     /// <summary>Projects "resource → access row" into "resource → granted label ids".</summary>
     private static Dictionary<Guid, Guid[]> SharedLabelMap(IReadOnlyDictionary<Guid, AccessRow> access) =>

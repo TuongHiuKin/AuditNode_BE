@@ -329,6 +329,64 @@ public sealed class GlobalCatalogRepositoryTests
             .Items.Should().BeEmpty();
     }
 
+    /// <summary>
+    /// Search is another way to ask "does this owner use label X". The keyword has to match the
+    /// server for the row to appear at all, so the label key alone must not be enough to pull a
+    /// resource out of the shared view — otherwise an empty or populated result answers a question
+    /// about data the response keeps hidden.
+    /// </summary>
+    [Fact]
+    public async Task Shared_search_does_not_reveal_a_label_it_was_not_granted()
+    {
+        await using var context = Context();
+        var server = Server("owner", "match-search-label");
+        var shared = BusinessLabel("owner", "shared");
+        var priv = BusinessLabel("owner", "private");
+        context.AddRange(server.Datacenter!, server, shared, priv);
+        context.ServerLabels.AddRange(Link(server, shared), Link(server, priv));
+        context.LabelGrants.Add(Grant(shared, "reader", LabelGrantPermissions.Viewer));
+        await context.SaveChangesAsync();
+
+        var repository = Repository(context);
+
+        var granted = await repository.SearchAsync(
+            "reader", "match", Query(CatalogView.Shared, 10), Now, labelKey: "scope", labelValue: "shared");
+        granted.Items.Should().ContainSingle("the granted label is fair game");
+
+        var withheld = await repository.SearchAsync(
+            "reader", "match", Query(CatalogView.Shared, 10), Now, labelKey: "scope", labelValue: "private");
+        withheld.Items.Should().BeEmpty(
+            "searching by a label the caller was not granted must not confirm it exists");
+
+        // The owner still sees their own label through the same filter.
+        var own = await repository.SearchAsync(
+            "owner", "match", Query(CatalogView.Mine, 10), Now, labelKey: "scope", labelValue: "private");
+        own.Items.Should().ContainSingle();
+    }
+
+    /// <summary>
+    /// An expired grant is not a grant. Without the expiry in the predicate, a share that ran out
+    /// would keep answering these filter questions about the owner's labels.
+    /// </summary>
+    [Fact]
+    public async Task An_expired_grant_no_longer_exposes_the_label_in_the_shared_view()
+    {
+        await using var context = Context();
+        var server = Server("owner", "match-expired");
+        var label = BusinessLabel("owner", "expired");
+        context.AddRange(server.Datacenter!, server, label);
+        context.ServerLabels.Add(Link(server, label));
+        var grant = Grant(label, "reader", LabelGrantPermissions.Viewer);
+        grant.ExpiresAt = Now.AddMinutes(-1);
+        context.LabelGrants.Add(grant);
+        await context.SaveChangesAsync();
+
+        var page = await Repository(context).SearchAsync(
+            "reader", "match", Query(CatalogView.Shared, 10), Now, labelKey: "scope", labelValue: "expired");
+
+        page.Items.Should().BeEmpty();
+    }
+
     private static GlobalCatalogRepository Repository(AuditDbContext context) =>
         new(context, new CatalogCursorCodec(
             new DataProtectionCatalogCursorProtector(new EphemeralDataProtectionProvider())));
