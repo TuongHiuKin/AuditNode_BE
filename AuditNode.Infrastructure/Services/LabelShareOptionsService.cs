@@ -57,15 +57,11 @@ public sealed class LabelShareOptionsService(
         if (normalizedSearch.Length is < 3 or > 100)
             return new LabelShareOptionsDto([], sharesAllOwnerResources, warningCode);
 
-        var users = (await identities.ListUsersAsync(
+        var users = (await identities.FindUsersByExactIdentityAsync(
                 normalizedSearch,
-                0,
-                DirectoryCandidateLimit,
                 cancellationToken))
             .Where(user => user.Enabled &&
                            !string.Equals(user.Id, actorUserId, StringComparison.Ordinal))
-            // Exact only, case-insensitive: a username or a full email address, nothing else.
-            .Where(user => IsExactMatch(user, normalizedSearch))
             .OrderBy(user => user.Username, StringComparer.OrdinalIgnoreCase)
             .Skip(Math.Clamp(first, 0, DirectoryCandidateLimit))
             .Take(Math.Clamp(max, 1, 20))
@@ -75,8 +71,4 @@ public sealed class LabelShareOptionsService(
 
         return new LabelShareOptionsDto(users, sharesAllOwnerResources, warningCode);
     }
-
-    private static bool IsExactMatch(IdentityAdminUserDto user, string search) =>
-        string.Equals(user.Username, search, StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(user.Email, search, StringComparison.OrdinalIgnoreCase);
 }
