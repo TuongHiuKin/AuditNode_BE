@@ -12,9 +12,9 @@ public class CreateServerDtoValidator : AbstractValidator<CreateServerDto>
             .NotEmpty()
             .Must(BeValidIpv4Address)
             .WithMessage("Invalid IPv4 address format.");
-        RuleFor(x => x.OsType).NotEmpty();
-        RuleFor(x => x.Environment).NotEmpty();
-        RuleFor(x => x.Status).NotEmpty();
+        RuleFor(x => x.OsType).NotEmpty().MaximumLength(FieldLimits.Short);
+        RuleFor(x => x.Environment).NotEmpty().MaximumLength(FieldLimits.State);
+        RuleFor(x => x.Status).NotEmpty().MaximumLength(FieldLimits.State);
         RuleFor(x => x.DatacenterId).NotEmpty();
         RuleForEach(x => x.Labels).ChildRules(label =>
         {
