@@ -213,7 +213,7 @@ builder.Services.AddRateLimiter(options =>
         logger.LogWarning(
             "Rate limit rejected request {Path} for actor {ActorId}; correlation {CorrelationId}",
             context.HttpContext.Request.Path,
-            context.HttpContext.User.FindFirst("sub")?.Value ?? "anonymous",
+            ActorClaim.ActorId(context.HttpContext.User) ?? "anonymous",
             context.HttpContext.TraceIdentifier);
         return ValueTask.CompletedTask;
     };
@@ -231,7 +231,7 @@ builder.Services.AddRateLimiter(options =>
             }));
     options.AddPolicy("inventory-import", httpContext =>
         RateLimitPartition.GetFixedWindowLimiter(
-            httpContext.User.FindFirst("sub")?.Value
+            ActorClaim.ActorId(httpContext.User)
                 ?? httpContext.Connection.RemoteIpAddress?.ToString()
                 ?? "unknown",
             _ => new FixedWindowRateLimiterOptions
@@ -246,7 +246,7 @@ builder.Services.AddRateLimiter(options =>
             }));
     options.AddPolicy("share-options", httpContext =>
         RateLimitPartition.GetFixedWindowLimiter(
-            httpContext.User.FindFirst("sub")?.Value
+            ActorClaim.ActorId(httpContext.User)
                 ?? httpContext.Connection.RemoteIpAddress?.ToString()
                 ?? "unknown",
             _ => new FixedWindowRateLimiterOptions
@@ -258,7 +258,7 @@ builder.Services.AddRateLimiter(options =>
             }));
     options.AddPolicy("share-link-create", httpContext =>
         RateLimitPartition.GetFixedWindowLimiter(
-            httpContext.User.FindFirst("sub")?.Value
+            ActorClaim.ActorId(httpContext.User)
                 ?? httpContext.Connection.RemoteIpAddress?.ToString()
                 ?? "unknown",
             _ => new FixedWindowRateLimiterOptions
@@ -545,6 +545,22 @@ public sealed class DatabaseReadyHealthCheck(AuditDbContext database) : IHealthC
             ? HealthCheckResult.Healthy()
             : HealthCheckResult.Unhealthy("Required database views are unavailable.");
     }
+}
+
+/// <summary>
+/// The authenticated user's id, read under the name the pipeline actually uses.
+///
+/// JwtBearer maps `sub` to <see cref="System.Security.Claims.ClaimTypes.NameIdentifier"/> unless
+/// MapInboundClaims is turned off, so reading the literal "sub" returns null on every request —
+/// which made each per-user rate-limit partition silently an address partition, and two people
+/// behind one NAT shared a budget. Both names are read so the helper survives that setting either
+/// way.
+/// </summary>
+internal static class ActorClaim
+{
+    internal static string? ActorId(System.Security.Claims.ClaimsPrincipal user) =>
+        user.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
+        ?? user.FindFirst("sub")?.Value;
 }
 
 public partial class Program;
