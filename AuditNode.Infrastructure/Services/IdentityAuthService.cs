@@ -210,13 +210,13 @@ public sealed class IdentityAuthService(
         var normalizedName = users.NormalizeName(needle);
         var normalizedEmail = users.NormalizeEmail(needle);
 
-        var matches = users.Users
+        var matches = await users.Users
             .Where(user =>
                 user.NormalizedUserName == normalizedName ||
                 (user.NormalizedEmail != null && user.NormalizedEmail == normalizedEmail))
             .OrderBy(user => user.UserName)
             .Take(2)
-            .ToList();
+            .ToListAsync(cancellationToken);
 
         var result = new List<IdentityAdminUserDto>(matches.Count);
         foreach (var user in matches)
