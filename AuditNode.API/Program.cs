@@ -551,10 +551,8 @@ public sealed class DatabaseReadyHealthCheck(AuditDbContext database) : IHealthC
 /// The authenticated user's id, read under the name the pipeline actually uses.
 ///
 /// JwtBearer maps `sub` to <see cref="System.Security.Claims.ClaimTypes.NameIdentifier"/> unless
-/// MapInboundClaims is turned off, so reading the literal "sub" returns null on every request —
-/// which made each per-user rate-limit partition silently an address partition, and two people
-/// behind one NAT shared a budget. Both names are read so the helper survives that setting either
-/// way.
+/// MapInboundClaims is turned off, so a lookup by the literal name returns null under the default
+/// configuration. Both names are read here so the helper works either way.
 /// </summary>
 internal static class ActorClaim
 {
