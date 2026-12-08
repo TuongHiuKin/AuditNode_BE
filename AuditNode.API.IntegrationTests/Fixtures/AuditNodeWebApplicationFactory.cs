@@ -16,7 +16,7 @@ using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 
 namespace AuditNode.API.IntegrationTests.Fixtures;
 
-public sealed class AuditNodeWebApplicationFactory : WebApplicationFactory<Program>, IAsyncLifetime
+public class AuditNodeWebApplicationFactory : WebApplicationFactory<Program>, IAsyncLifetime
 {
     private readonly string? _connectionString;
 
