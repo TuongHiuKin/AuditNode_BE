@@ -37,7 +37,7 @@ API: no entry means forwarded headers are ignored, which is the correct behaviou
 exposed service. Behind a load balancer, list the balancer's addresses — believing every caller
 would let any client claim any address, which defeats the per-address rate limits and makes the
 audit log lie. An entry that is neither an address nor a network stops startup with the offending
-value in the message, rather than leaving the allow-list empty and trusting every peer.
+value in the message, so a typo is caught at startup.
 
 ### Running as a non-root account
 

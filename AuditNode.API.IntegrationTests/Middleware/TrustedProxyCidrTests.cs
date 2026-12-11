@@ -8,8 +8,7 @@ namespace AuditNode.API.IntegrationTests.Middleware;
 
 /// <summary>
 /// Proxies are frequently configured as a range, so the trusted-proxy list has to understand
-/// CIDR entries. A range that is silently dropped leaves the allow-list empty, which the
-/// forwarded-headers middleware reads as "trust every peer".
+/// CIDR entries as well as single addresses.
 /// </summary>
 [Trait("Category", "ApiIntegration")]
 public sealed class TrustedProxyCidrTests(CidrTrustedProxyFactory factory)
@@ -37,8 +36,8 @@ public sealed class TrustedProxyCidrTests(CidrTrustedProxyFactory factory)
     }
 
     /// <summary>
-    /// The range is the whole allow-list. A peer outside it must not be able to speak for the
-    /// caller: an empty allow-list is not a permissive default, it is the absence of trust.
+    /// The range is the whole allow-list: a peer outside it must not be able to speak for the
+    /// caller.
     /// </summary>
     [Fact]
     public async Task Peer_outside_the_range_has_its_forwarded_caller_ignored()
