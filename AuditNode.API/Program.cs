@@ -464,7 +464,28 @@ if (trustedProxies.Length > 0)
     forwarded.KnownIPNetworks.Clear();
     foreach (var proxy in trustedProxies)
     {
-        if (System.Net.IPAddress.TryParse(proxy, out var address)) forwarded.KnownProxies.Add(address);
+        // A proxy pool is usually described as a range. IPAddress.TryParse rejects those, so
+        // leaving the list empty here would make the middleware trust every peer instead.
+        if (proxy.Contains('/', StringComparison.Ordinal))
+        {
+            if (!System.Net.IPNetwork.TryParse(proxy, out var network))
+            {
+                throw new InvalidOperationException(
+                    $"ReverseProxy:TrustedProxies entry '{proxy}' is not a valid CIDR range. " +
+                    "Use an address (10.0.0.5) or a network (10.0.0.0/24), separated by ';'.");
+            }
+
+            forwarded.KnownIPNetworks.Add(network);
+        }
+        else if (System.Net.IPAddress.TryParse(proxy, out var address))
+        {
+            forwarded.KnownProxies.Add(address);
+        }
+        else
+        {
+            throw new InvalidOperationException(
+                $"ReverseProxy:TrustedProxies entry '{proxy}' is not a valid IP address or CIDR range.");
+        }
     }
 
     app.UseForwardedHeaders(forwarded);

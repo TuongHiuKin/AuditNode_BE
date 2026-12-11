@@ -30,11 +30,14 @@ quietly open looks exactly like one that works. If the health probe calls the co
 service name, those must be in the list too, or the probe gets 400 from a process that is otherwise
 healthy.
 
-`ReverseProxy:TrustedProxies` lists the addresses whose `X-Forwarded-For` is believed. Leave it
-empty when nothing sits in front of the API: an empty list means forwarded headers are ignored,
-which is the correct behaviour for a directly exposed service. Behind a load balancer, list the
-balancer's addresses — believing every caller would let any client claim any address, which defeats
-the per-address rate limits and makes the audit log lie.
+`ReverseProxy:TrustedProxies` lists the peers whose `X-Forwarded-For` is believed. Each entry is
+either a single address (`10.0.0.5`) or a CIDR network (`172.18.0.0/16`), which is what a container
+orchestrator usually assigns to a proxy pool. Leave the list empty when nothing sits in front of the
+API: no entry means forwarded headers are ignored, which is the correct behaviour for a directly
+exposed service. Behind a load balancer, list the balancer's addresses — believing every caller
+would let any client claim any address, which defeats the per-address rate limits and makes the
+audit log lie. An entry that is neither an address nor a network stops startup with the offending
+value in the message, rather than leaving the allow-list empty and trusting every peer.
 
 ### Running as a non-root account
 
