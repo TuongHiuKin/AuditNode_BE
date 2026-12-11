@@ -14,6 +14,8 @@ Application and server label joins carry `owner_user_id` and reference owner-con
 
 The repository cannot establish whether these migrations have been applied to any deployed database. Inspect that environment's `__EFMigrationsHistory` before rollout. `RemoveWorkspaceRuntime` is intentionally a destructive reset boundary and is not an in-place data-preserving upgrade for a populated legacy Workspace database; preserve a verified backup and use only an explicitly approved reset/migration procedure.
 
+The deploy steps — back up, run `--migrate-only`, then start the API — are in the README's [Deploy / upgrade](../README.md#deploy--upgrade) section.
+
 ### Required PostgreSQL regression suite
 
 Database-specific transaction, concurrency, constraint, and fresh-migration behavior lives in `AuditNode.Database.IntegrationTests`. The suite always creates disposable databases whose names use an allow-listed test prefix, migrates them to the current model, and drops only those databases during fixture cleanup. It must run against real PostgreSQL; EF InMemory results are not accepted as evidence for relational behavior.

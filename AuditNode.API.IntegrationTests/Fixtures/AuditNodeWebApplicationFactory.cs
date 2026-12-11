@@ -81,8 +81,8 @@ public class AuditNodeWebApplicationFactory : WebApplicationFactory<Program>, IA
 
     public async Task InitializeAsync()
     {
+        await TestDatabase.MigrateAsync(_connectionString ?? TestDatabase.RequireConnectionString());
         _ = Server;
-        await TestDatabase.MigrateAsync(Services);
     }
 
     async Task IAsyncLifetime.DisposeAsync()

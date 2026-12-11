@@ -6,6 +6,7 @@ using AuditNode.Infrastructure.Data;
 using AuditNode.Infrastructure.Repositories;
 using AuditNode.Infrastructure.Security;
 using AuditNode.Infrastructure.Services;
+using System.Data.Common;
 using System.Security.Claims;
 using System.Text;
 using Microsoft.AspNetCore.Identity;
@@ -435,6 +436,33 @@ await using (var startupScope = app.Services.CreateAsyncScope())
             startupScope.ServiceProvider,
             app.Configuration,
             startupScope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("AuditNode.Identity"));
+    }
+
+    // Migrations stay a manual step (some are destructive, see docs/DATABASE.md), so a schema
+    // behind the code is refused rather than served. Only relational providers carry migrations.
+    if (database.Database.IsRelational())
+    {
+        var startupLogger = startupScope.ServiceProvider.GetRequiredService<ILoggerFactory>()
+            .CreateLogger("AuditNode.Startup");
+        try
+        {
+            var pending = (await database.Database.GetPendingMigrationsAsync()).ToList();
+            if (pending.Count > 0)
+            {
+                var message =
+                    $"The database schema is behind the code: {pending.Count} migration(s) pending. " +
+                    "Run `dotnet AuditNode.API.dll --migrate-only` (or `docker run ... --migrate-only`) " +
+                    "before starting the API.";
+                startupLogger.LogError("{Message}", message);
+                throw new InvalidOperationException(message);
+            }
+        }
+        catch (DbException exception)
+        {
+            // An unreachable database is a readiness matter: the schema cannot be read, and
+            // /health/ready reports the outage instead of the process refusing to start.
+            startupLogger.LogWarning(exception, "Could not read pending migrations at startup.");
+        }
     }
 }
 
