@@ -1,3 +1,4 @@
+using AuditNode.Domain.Constants;
 using AuditNode.Domain.Entities;
 using AuditNode.Infrastructure.Identity;
 using Microsoft.AspNetCore.Identity;
@@ -26,6 +27,8 @@ public class AuditDbContext(DbContextOptions<AuditDbContext> options)
     public DbSet<OwnerCatalogState> OwnerCatalogStates => Set<OwnerCatalogState>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     public DbSet<ExternalService> ExternalServices => Set<ExternalService>();
+    public DbSet<ProbeResult> ProbeResults => Set<ProbeResult>();
+    public DbSet<ProbeStatusChange> ProbeStatusChanges => Set<ProbeStatusChange>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -234,7 +237,11 @@ public class AuditDbContext(DbContextOptions<AuditDbContext> options)
 
         modelBuilder.Entity<PortMapping>(entity =>
         {
-            entity.ToTable("port_mappings");
+            entity.ToTable("port_mappings", table =>
+            {
+                table.HasCheckConstraint("ck_port_mappings_probe_kind", "probe_kind IN ('TCP', 'HTTP')");
+                table.HasCheckConstraint("ck_port_mappings_probe_http_path", "probe_http_path IS NULL OR left(probe_http_path, 1) = '/'");
+            });
             entity.HasKey(e => e.Id);
             entity.Property(e => e.Id).HasColumnName("id");
             entity.Property(e => e.OwnerUserId).HasColumnName("owner_user_id").HasMaxLength(100).IsRequired();
@@ -242,6 +249,9 @@ public class AuditDbContext(DbContextOptions<AuditDbContext> options)
             entity.Property(e => e.AppId).HasColumnName("app_id").IsRequired();
             entity.Property(e => e.PortNumber).HasColumnName("port_number").IsRequired();
             entity.Property(e => e.Protocol).HasColumnName("protocol").IsRequired();
+            entity.Property(e => e.ProbeEnabled).HasColumnName("probe_enabled").HasDefaultValue(false).IsRequired();
+            entity.Property(e => e.ProbeKind).HasColumnName("probe_kind").HasMaxLength(8).HasDefaultValue(ProbeKinds.Tcp).IsRequired();
+            entity.Property(e => e.ProbeHttpPath).HasColumnName("probe_http_path").HasMaxLength(500);
             entity.HasAlternateKey(e => new { e.OwnerUserId, e.Id });
             entity.HasIndex(e => new { e.OwnerUserId, e.ServerId, e.PortNumber }).IsUnique();
             entity.HasOne(e => e.Server).WithMany(e => e.PortMappings)
@@ -254,6 +264,42 @@ public class AuditDbContext(DbContextOptions<AuditDbContext> options)
                 .OnDelete(DeleteBehavior.Cascade);
         });
 
+
+        modelBuilder.Entity<ProbeResult>(entity =>
+        {
+            entity.ToTable("probe_results", table => table.HasCheckConstraint(
+                "ck_probe_results_status", "status IN ('UNKNOWN', 'UP', 'DOWN')"));
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).HasColumnName("id");
+            entity.Property(e => e.PortMappingId).HasColumnName("port_mapping_id").IsRequired();
+            entity.Property(e => e.Status).HasColumnName("status").HasMaxLength(8).IsRequired();
+            entity.Property(e => e.LatencyMs).HasColumnName("latency_ms");
+            entity.Property(e => e.CheckedAt).HasColumnName("checked_at").IsRequired();
+            entity.Property(e => e.ChangedAt).HasColumnName("changed_at").IsRequired();
+            entity.HasIndex(e => e.PortMappingId).IsUnique();
+            entity.HasOne(e => e.PortMapping).WithOne(e => e.ProbeResult)
+                .HasForeignKey<ProbeResult>(e => e.PortMappingId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<ProbeStatusChange>(entity =>
+        {
+            entity.ToTable("probe_status_changes", table =>
+            {
+                table.HasCheckConstraint("ck_probe_status_changes_old_status", "old_status IN ('UNKNOWN', 'UP', 'DOWN')");
+                table.HasCheckConstraint("ck_probe_status_changes_new_status", "new_status IN ('UNKNOWN', 'UP', 'DOWN')");
+            });
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).HasColumnName("id");
+            entity.Property(e => e.PortMappingId).HasColumnName("port_mapping_id").IsRequired();
+            entity.Property(e => e.OldStatus).HasColumnName("old_status").HasMaxLength(8).IsRequired();
+            entity.Property(e => e.NewStatus).HasColumnName("new_status").HasMaxLength(8).IsRequired();
+            entity.Property(e => e.At).HasColumnName("at").IsRequired();
+            entity.HasIndex(e => new { e.PortMappingId, e.At });
+            entity.HasOne(e => e.PortMapping).WithMany(e => e.ProbeStatusChanges)
+                .HasForeignKey(e => e.PortMappingId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
         modelBuilder.Entity<AppDependency>(entity =>
         {
             entity.ToTable("app_dependencies");

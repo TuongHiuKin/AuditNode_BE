@@ -111,6 +111,9 @@ The critical bridge between servers and applications, allowing many-to-many rela
 - `app_id` (FK → applications.id, Cascade Delete)
 - `port_number` (INT)
 - `protocol` (VARCHAR)
+- `probe_enabled` (BOOLEAN, default false, NOT NULL) - *runtime probing is opt-in per port*
+- `probe_kind` (VARCHAR(8), default `TCP`, NOT NULL) - *`TCP` or `HTTP`; `ck_port_mappings_probe_kind`*
+- `probe_http_path` (VARCHAR(500), nullable) - *relative path for `HTTP`; must start with `/` (`ck_port_mappings_probe_http_path`)*
 
 ### `external_services`
 Third-party destinations that live outside this deployment. Owner-scoped, so two teams may each register the same provider without seeing each other's row.
@@ -146,6 +149,35 @@ CONSTRAINT ck_app_dependencies_single_destination CHECK (
 ```
 
 Inserting a row with both destinations set, or neither, raises `23514` (check violation). Deleting an external service cascades its own dependencies; the application and port foreign keys keep their existing behavior.
+
+### `probe_results`
+Latest runtime probe outcome per port mapping. One row per port: the prober updates it in place and records transitions in `probe_status_changes`.
+- `id` (UUID, PK)
+- `port_mapping_id` (FK → port_mappings.id, Cascade Delete, UNIQUE) - *one latest row per port*
+- `status` (VARCHAR(8), NOT NULL) - *`UP`, `DOWN` or `UNKNOWN`; `ck_probe_results_status`*
+- `latency_ms` (INT, nullable) - *round trip of the last successful check*
+- `checked_at` (TIMESTAMPTZ, NOT NULL) - *when the prober last tried*
+- `changed_at` (TIMESTAMPTZ, NOT NULL) - *when `status` last changed*
+
+### `probe_status_changes`
+History of probe status transitions, which is what answers "since when is it down".
+- `id` (UUID, PK)
+- `port_mapping_id` (FK → port_mappings.id, Cascade Delete)
+- `old_status`, `new_status` (VARCHAR(8), NOT NULL) - *same closed set as `probe_results.status`*
+- `at` (TIMESTAMPTZ, NOT NULL) - *when the transition was observed*
+- Index `IX_probe_status_changes_port_mapping_id_at` on (`port_mapping_id`, `at`) for the per-port timeline.
+
+### Runtime probe settings
+`RuntimeProbe` section, bound by `RuntimeProbeOptions`. The defaults live in code, so the section can stay empty and probing stays off.
+| Key | Default | Meaning |
+|---|---|---|
+| `AllowedRanges` | empty | Addresses or CIDR networks the prober may contact; empty disables probing |
+| `IntervalSeconds` | 30 | Seconds between rounds for the same target |
+| `TimeoutSeconds` | 3 | Seconds per TCP connect or HTTP request |
+| `MaxParallel` | 20 | Targets checked at the same time |
+| `HistoryHours` | 24 | How long `probe_status_changes` rows are kept |
+
+Every value is validated at startup: an entry that is neither an address nor a network, or a non-positive number, stops the API with the offending key named. A range written with host bits set (`10.1.0.1/24`) is read as its network (`10.1.0.0/24`).
 
 Identity tables (`app_users`, `asp_net_*`, `refresh_tokens`) are created by `IdentityDbContext<AppUser, IdentityRole, string>` and use snake_case names. `refresh_tokens` stores a SHA-256 hash of the opaque token, never the token itself.
 

@@ -513,6 +513,25 @@ namespace AuditNode.Infrastructure.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("port_number");
 
+                    b.Property<bool>("ProbeEnabled")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("probe_enabled");
+
+                    b.Property<string>("ProbeHttpPath")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("probe_http_path");
+
+                    b.Property<string>("ProbeKind")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(8)
+                        .HasColumnType("character varying(8)")
+                        .HasDefaultValue("TCP")
+                        .HasColumnName("probe_kind");
+
                     b.Property<string>("Protocol")
                         .IsRequired()
                         .HasColumnType("text")
@@ -529,7 +548,91 @@ namespace AuditNode.Infrastructure.Migrations
                     b.HasIndex("OwnerUserId", "ServerId", "PortNumber")
                         .IsUnique();
 
-                    b.ToTable("port_mappings", (string)null);
+                    b.ToTable("port_mappings", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_port_mappings_probe_http_path", "probe_http_path IS NULL OR left(probe_http_path, 1) = '/'");
+
+                            t.HasCheckConstraint("ck_port_mappings_probe_kind", "probe_kind IN ('TCP', 'HTTP')");
+                        });
+                });
+
+            modelBuilder.Entity("AuditNode.Domain.Entities.ProbeResult", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTime>("ChangedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("changed_at");
+
+                    b.Property<DateTime>("CheckedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("checked_at");
+
+                    b.Property<int?>("LatencyMs")
+                        .HasColumnType("integer")
+                        .HasColumnName("latency_ms");
+
+                    b.Property<Guid>("PortMappingId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("port_mapping_id");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(8)
+                        .HasColumnType("character varying(8)")
+                        .HasColumnName("status");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PortMappingId")
+                        .IsUnique();
+
+                    b.ToTable("probe_results", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_probe_results_status", "status IN ('UNKNOWN', 'UP', 'DOWN')");
+                        });
+                });
+
+            modelBuilder.Entity("AuditNode.Domain.Entities.ProbeStatusChange", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTime>("At")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("at");
+
+                    b.Property<string>("NewStatus")
+                        .IsRequired()
+                        .HasMaxLength(8)
+                        .HasColumnType("character varying(8)")
+                        .HasColumnName("new_status");
+
+                    b.Property<string>("OldStatus")
+                        .IsRequired()
+                        .HasMaxLength(8)
+                        .HasColumnType("character varying(8)")
+                        .HasColumnName("old_status");
+
+                    b.Property<Guid>("PortMappingId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("port_mapping_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PortMappingId", "At");
+
+                    b.ToTable("probe_status_changes", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_probe_status_changes_new_status", "new_status IN ('UNKNOWN', 'UP', 'DOWN')");
+
+                            t.HasCheckConstraint("ck_probe_status_changes_old_status", "old_status IN ('UNKNOWN', 'UP', 'DOWN')");
+                        });
                 });
 
             modelBuilder.Entity("AuditNode.Domain.Entities.RefreshToken", b =>
@@ -1161,6 +1264,28 @@ namespace AuditNode.Infrastructure.Migrations
                     b.Navigation("Server");
                 });
 
+            modelBuilder.Entity("AuditNode.Domain.Entities.ProbeResult", b =>
+                {
+                    b.HasOne("AuditNode.Domain.Entities.PortMapping", "PortMapping")
+                        .WithOne("ProbeResult")
+                        .HasForeignKey("AuditNode.Domain.Entities.ProbeResult", "PortMappingId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("PortMapping");
+                });
+
+            modelBuilder.Entity("AuditNode.Domain.Entities.ProbeStatusChange", b =>
+                {
+                    b.HasOne("AuditNode.Domain.Entities.PortMapping", "PortMapping")
+                        .WithMany("ProbeStatusChanges")
+                        .HasForeignKey("PortMappingId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("PortMapping");
+                });
+
             modelBuilder.Entity("AuditNode.Domain.Entities.Server", b =>
                 {
                     b.HasOne("AuditNode.Domain.Entities.Datacenter", "Datacenter")
@@ -1310,6 +1435,10 @@ namespace AuditNode.Infrastructure.Migrations
             modelBuilder.Entity("AuditNode.Domain.Entities.PortMapping", b =>
                 {
                     b.Navigation("AppDependencies");
+
+                    b.Navigation("ProbeResult");
+
+                    b.Navigation("ProbeStatusChanges");
                 });
 
             modelBuilder.Entity("AuditNode.Domain.Entities.Server", b =>

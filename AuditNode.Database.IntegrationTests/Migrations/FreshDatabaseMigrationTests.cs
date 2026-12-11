@@ -14,7 +14,8 @@ public sealed class FreshDatabaseMigrationTests
     [
         "datacenters", "servers", "applications", "port_mappings", "app_dependencies",
         "topology_nodes", "topology_edges", "labels", "server_labels", "application_labels",
-        "label_grants", "owner_catalog_states", "\"__EFMigrationsHistory\""
+        "label_grants", "owner_catalog_states", "probe_results", "probe_status_changes",
+        "\"__EFMigrationsHistory\""
     ];
 
     [Fact]
