@@ -122,7 +122,7 @@ schema that is behind the code refuses to start and names the command that fixes
 2. **Apply pending migrations** with the API binary and nothing else:
    ```bash
    dotnet AuditNode.API.dll --migrate-only
-   docker run --rm --env-file <env-file> <image> dotnet AuditNode.API.dll --migrate-only
+   docker run --rm --env-file <env-file> <image> --migrate-only
    ```
 3. **Start the API** as usual.
 
