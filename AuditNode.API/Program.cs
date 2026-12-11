@@ -472,7 +472,7 @@ if (trustedProxies.Length > 0)
                 throw new InvalidOperationException(
                     $"ReverseProxy:TrustedProxies entry '{proxy}' is not a valid CIDR range. " +
                     "Use an address (10.0.0.5) or a network (10.0.0.0/24), separated by ';'. " +
-                    "Ranges with host bits set are rejected: use the network address, e.g. 172.18.0.0/16.");
+                    "A range with host bits set is read as its network: 172.18.0.1/16 means 172.18.0.0/16.");
             }
 
             forwarded.KnownIPNetworks.Add(network);
