@@ -149,6 +149,8 @@ Inserting a row with both destinations set, or neither, raises `23514` (check vi
 
 Identity tables (`app_users`, `asp_net_*`, `refresh_tokens`) are created by `IdentityDbContext<AppUser, IdentityRole, string>` and use snake_case names. `refresh_tokens` stores a SHA-256 hash of the opaque token, never the token itself.
 
+Expired refresh tokens are removed by a background job (`RefreshTokenCleanupService`), not by the sign-in path. It runs every `Identity:RefreshTokenCleanup:Interval` (default `06:00:00`) and deletes rows whose `expires_at` is older than `now - Identity:RefreshTokenCleanup:Retention` (default `1.00:00:00`), in batches of 1000. A revoked row that has not yet expired is kept: family-based reuse detection still reads it until it expires. The defaults live in code, so both keys are optional.
+
 ---
 
 ## 2. Read-Only Views

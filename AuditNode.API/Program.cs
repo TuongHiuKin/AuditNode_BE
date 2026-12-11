@@ -313,6 +313,12 @@ builder.Services.AddSingleton<SignInThrottle>();
 builder.Services.AddScoped<ISystemAdminMutationLock, PostgresSystemAdminMutationLock>();
 builder.Services.AddScoped<IIdentityTokenIssuer, IdentityTokenIssuer>();
 builder.Services.AddScoped<IRefreshTokenStore, RefreshTokenStore>();
+builder.Services.AddOptions<RefreshTokenCleanupOptions>()
+    .Bind(builder.Configuration.GetSection(RefreshTokenCleanupOptions.SectionName))
+    .Validate(cleanup => cleanup.Interval > TimeSpan.Zero, "Identity:RefreshTokenCleanup:Interval must be positive.")
+    .Validate(cleanup => cleanup.Retention >= TimeSpan.Zero, "Identity:RefreshTokenCleanup:Retention must not be negative.")
+    .ValidateOnStart();
+builder.Services.AddHostedService<RefreshTokenCleanupService>();
 builder.Services.AddScoped<IdentityAuthService>();
 builder.Services.AddScoped<IIdentityAuthService>(provider => provider.GetRequiredService<IdentityAuthService>());
 builder.Services.AddScoped<IIdentityAdminService>(provider => provider.GetRequiredService<IdentityAuthService>());
