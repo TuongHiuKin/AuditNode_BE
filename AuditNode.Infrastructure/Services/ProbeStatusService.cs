@@ -14,6 +14,7 @@ namespace AuditNode.Infrastructure.Services;
 public sealed class ProbeStatusService(
     IProbeStatusRepository repository,
     ILabelAccessService labelAccess,
+    ICurrentUserService currentUser,
     IOptions<RuntimeProbeOptions> options,
     TimeProvider timeProvider) : IProbeStatusService
 {
@@ -76,11 +77,32 @@ public sealed class ProbeStatusService(
         return new(ProbeSettingsStatus.Success, stored is null ? null : Map(stored, canEdit: true));
     }
 
-    private async Task<bool> CanReadAsync(PortMapping mapping, CancellationToken cancellationToken)
+    /// <summary>
+    /// Whether a named user may read this port mapping. A push evaluates this for each recipient,
+    /// so access lost after the connection opened stops the changes that follow.
+    /// </summary>
+    public async Task<bool> CanReadAsync(
+        string userId,
+        Guid portMappingId,
+        CancellationToken cancellationToken = default)
     {
-        var applicationAccess = await labelAccess.GetApplicationAccessAsync(mapping.AppId, cancellationToken);
+        if (string.IsNullOrWhiteSpace(userId) || portMappingId == Guid.Empty) return false;
+
+        var mapping = await repository.FindPortMappingAsync(portMappingId, cancellationToken);
+        return mapping is not null && await CanReadAsync(mapping, userId, cancellationToken);
+    }
+
+    private Task<bool> CanReadAsync(PortMapping mapping, CancellationToken cancellationToken) =>
+        CanReadAsync(mapping, currentUser.UserId, cancellationToken);
+
+    private async Task<bool> CanReadAsync(
+        PortMapping mapping, string? userId, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(userId)) return false;
+
+        var applicationAccess = await labelAccess.GetApplicationAccessAsync(userId, mapping.AppId, cancellationToken);
         if (applicationAccess is null) return false;
-        var serverAccess = await labelAccess.GetServerAccessAsync(mapping.ServerId, cancellationToken);
+        var serverAccess = await labelAccess.GetServerAccessAsync(userId, mapping.ServerId, cancellationToken);
         return serverAccess is not null;
     }
 

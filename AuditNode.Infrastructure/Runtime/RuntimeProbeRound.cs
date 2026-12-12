@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using AuditNode.Application.DTOs;
+using AuditNode.Application.Interfaces;
 using AuditNode.Domain.Constants;
 using AuditNode.Domain.Entities;
 using AuditNode.Infrastructure.Data;
@@ -17,7 +19,8 @@ public sealed class RuntimeProbeRound(
     PortProber prober,
     ProbeAddressAllowList allowList,
     IOptions<RuntimeProbeOptions> options,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider,
+    IProbeStatusChangePublisher publisher)
 {
     /// <summary>Returns how many targets were checked.</summary>
     public async Task<int> RunOnceAsync(CancellationToken cancellationToken = default)
@@ -43,8 +46,12 @@ public sealed class RuntimeProbeRound(
         });
 
         var now = timeProvider.GetUtcNow().UtcDateTime;
-        await StoreAsync(outcomes, now, cancellationToken);
+        var changes = await StoreAsync(outcomes, now, cancellationToken);
         await PruneAsync(now, cancellationToken);
+
+        // Published after the rows are committed: a listener that reacts by reading the API must
+        // see the same state the push describes.
+        foreach (var change in changes) await publisher.PublishAsync(change, cancellationToken);
 
         return outcomes.Count;
     }
@@ -73,13 +80,15 @@ public sealed class RuntimeProbeRound(
             .ToList();
     }
 
-    private async Task StoreAsync(
+    /// <summary>Stores the outcomes and returns the transitions worth pushing.</summary>
+    private async Task<List<ProbeStatusChangeNotice>> StoreAsync(
         IEnumerable<(Guid PortMappingId, ProbeOutcome Outcome)> outcomes,
         DateTime now,
         CancellationToken cancellationToken)
     {
         var collected = outcomes.ToList();
-        if (collected.Count == 0) return;
+        var changes = new List<ProbeStatusChangeNotice>();
+        if (collected.Count == 0) return changes;
 
         var ids = collected.Select(entry => entry.PortMappingId).ToList();
         var stored = await context.ProbeResults
@@ -107,6 +116,7 @@ public sealed class RuntimeProbeRound(
                     NewStatus = outcome.Status,
                     At = now
                 });
+                changes.Add(Notice(portMappingId, ProbeStatuses.Unknown, outcome, now));
                 continue;
             }
 
@@ -123,12 +133,18 @@ public sealed class RuntimeProbeRound(
                 NewStatus = outcome.Status,
                 At = now
             });
+            changes.Add(Notice(portMappingId, result.Status, outcome, now));
             result.Status = outcome.Status;
             result.ChangedAt = now;
         }
 
         await context.SaveChangesAsync(cancellationToken);
+        return changes;
     }
+
+    private static ProbeStatusChangeNotice Notice(
+        Guid portMappingId, string oldStatus, ProbeOutcome outcome, DateTime now) =>
+        new(portMappingId, oldStatus, outcome.Status, outcome.LatencyMs, now, now);
 
     private async Task PruneAsync(DateTime now, CancellationToken cancellationToken)
     {

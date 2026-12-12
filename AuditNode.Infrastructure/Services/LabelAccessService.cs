@@ -29,7 +29,14 @@ public sealed class LabelAccessService(
         CancellationToken cancellationToken = default) =>
         GetEditableIdsAsync(isServer: false, cancellationToken);
 
+    public Task<ResourceLabelAccessDto?> GetServerAccessAsync(
+        Guid serverId,
+        CancellationToken cancellationToken = default) =>
+        GetServerAccessAsync(currentUser.UserId ?? string.Empty, serverId, cancellationToken);
+
+    /// <summary>The same rule for a named user: a push asks on the recipient's behalf.</summary>
     public async Task<ResourceLabelAccessDto?> GetServerAccessAsync(
+        string userId,
         Guid serverId,
         CancellationToken cancellationToken = default)
     {
@@ -38,10 +45,17 @@ public sealed class LabelAccessService(
             .Select(server => new ResourceOwner(server.Id, server.OwnerUserId))
             .SingleOrDefaultAsync(cancellationToken);
 
-        return await ResolveResourceAsync(resource, isServer: true, cancellationToken);
+        return await ResolveResourceAsync(resource, isServer: true, userId, cancellationToken);
     }
 
+    public Task<ResourceLabelAccessDto?> GetApplicationAccessAsync(
+        Guid applicationId,
+        CancellationToken cancellationToken = default) =>
+        GetApplicationAccessAsync(currentUser.UserId ?? string.Empty, applicationId, cancellationToken);
+
+    /// <summary>The same rule for a named user: a push asks on the recipient's behalf.</summary>
     public async Task<ResourceLabelAccessDto?> GetApplicationAccessAsync(
+        string userId,
         Guid applicationId,
         CancellationToken cancellationToken = default)
     {
@@ -50,7 +64,7 @@ public sealed class LabelAccessService(
             .Select(application => new ResourceOwner(application.Id, application.OwnerUserId))
             .SingleOrDefaultAsync(cancellationToken);
 
-        return await ResolveResourceAsync(resource, isServer: false, cancellationToken);
+        return await ResolveResourceAsync(resource, isServer: false, userId, cancellationToken);
     }
 
     private async Task<IReadOnlyList<Guid>> GetReadableIdsAsync(
@@ -172,9 +186,9 @@ public sealed class LabelAccessService(
     private async Task<ResourceLabelAccessDto?> ResolveResourceAsync(
         ResourceOwner? resource,
         bool isServer,
+        string userId,
         CancellationToken cancellationToken)
     {
-        var userId = currentUser.UserId;
         if (resource?.OwnerUserId is null || string.IsNullOrWhiteSpace(userId)) return null;
 
         if (string.Equals(resource.OwnerUserId, userId, StringComparison.Ordinal))
