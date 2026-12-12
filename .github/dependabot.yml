@@ -10,6 +10,16 @@ updates:
         update-types:
           - "minor"
           - "patch"
+    # Stay on .NET 10 (LTS): framework-bound packages get minor and patch updates only.
+    ignore:
+      - dependency-name: "Microsoft.AspNetCore.*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Microsoft.EntityFrameworkCore*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Microsoft.Extensions.*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Npgsql.EntityFrameworkCore.PostgreSQL"
+        update-types: ["version-update:semver-major"]
     open-pull-requests-limit: 5
 
   - package-ecosystem: "github-actions"
@@ -32,4 +42,8 @@ updates:
         update-types:
           - "minor"
           - "patch"
+    # Stay on .NET 10 (LTS): no major bumps of the SDK and runtime images.
+    ignore:
+      - dependency-name: "dotnet/*"
+        update-types: ["version-update:semver-major"]
     open-pull-requests-limit: 5
