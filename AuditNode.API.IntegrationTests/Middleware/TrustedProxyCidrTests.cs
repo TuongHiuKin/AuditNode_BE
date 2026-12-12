@@ -68,8 +68,12 @@ public sealed class TrustedProxyCidrTests(CidrTrustedProxyFactory factory)
     }
 
     [Fact]
-    public void Invalid_trusted_proxy_entry_stops_startup()
+    public async Task Invalid_trusted_proxy_entry_stops_startup()
     {
+        // Created here rather than by the class fixture, so the schema has to be current
+        // before this host starts: startup refuses a database that is behind the code.
+        await TestDatabase.MigrateAsync(TestDatabase.RequireConnectionString());
+
         using var invalid = new InvalidTrustedProxyFactory();
 
         var exception = Assert.Throws<InvalidOperationException>(() => invalid.CreateClient());
