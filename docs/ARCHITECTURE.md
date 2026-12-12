@@ -63,6 +63,79 @@ public origin, or the Content-Security-Policy will block the app's own API calls
 - Dependency synchronization retains the destination deployment mapping and is idempotent, so repeating the same state does not produce duplicate dependencies or new IDs.
 - Inventory import validates the complete workbook before one database transaction/save. Any conflict or persistence failure leaves no partial import.
 
+### Runtime probing and the live status channel
+
+The runtime view answers one question without anything installed on the target: is this port
+answering right now? A hosted service inside the API does the checking, the database keeps the
+latest outcome and the transitions, and a SignalR hub pushes each transition to the tabs that may
+see it.
+
+**What is probed.** Only port mappings whose `ProbeEnabled` flag is set, and only through the
+server's stored IP address — the host name is never resolved, so a mapping whose server has no IP
+is skipped. A `TCP` check opens a connection and closes it; an `HTTP` check sends a `GET` to
+`http://<server-ip>:<port><path>` (`/` when no path is stored) and counts any status below 500 as
+answered. Redirects are not followed and no proxy is used, so the status describes the port itself
+rather than whatever sits further along the chain. Each check is bounded by
+`RuntimeProbe:TimeoutSeconds`; a refusal, a timeout or an unreadable response is recorded as
+`DOWN`, not as an error, and only a successful check carries a latency.
+
+**Allow-list.** `RuntimeProbe:AllowedRanges` holds single addresses and CIDR networks. An empty list
+allows no address at all: it disables probing instead of permitting everything. The list is read
+once at start-up, so changing it needs a restart; candidates are then filtered against it at the
+start of every round, so a mapping whose server address moves out of range stops being contacted on
+the next round. The list is validated at start-up: an entry that is neither an address nor a network,
+or a non-positive number elsewhere in the section, stops the API with the offending key named.
+
+**One round.** `RuntimeProbeRound` loads the enabled mappings, filters them through the allow-list,
+and probes them in parallel up to `RuntimeProbe:MaxParallel` at a time, each with its own timeout.
+`RuntimeProbeService` runs one round at start-up and then one per `RuntimeProbe:IntervalSeconds`,
+each in a fresh DI scope, so a round that throws is logged and the next tick tries again instead of
+stopping the API. With no ranges configured the service logs one line and exits.
+
+**Storage and pruning.** The latest outcome lives in `probe_results`, one row per port mapping,
+updated in place: `checked_at` moves on every attempt, `status` and `changed_at` only when the
+outcome differs from the stored one. Every transition is appended to `probe_status_changes`, and
+each round deletes history older than `RuntimeProbe:HistoryHours`, which is why the history route
+returns the retained window rather than everything ever seen. A round that sees the same status
+writes no transition. The table definitions are in [DATABASE.md](DATABASE.md).
+
+**The live channel.** `/api/v1/probe-status/hub` requires the same access token as the REST API:
+from the `Authorization` header, or from the `access_token` query parameter on a WebSocket
+handshake, where a browser cannot set a header. A WebSocket connection validates the token when it
+opens — together with the session and account checks every authenticated request performs — and is
+refused for a revoked session, a disabled account or a stale security stamp. Because a WebSocket
+connection outlives the request that opened it, the hub closes it when the access token expires
+(15 minutes, fixed in `IdentityTokenIssuer`); the client reconnects with a fresh token.
+
+**Visibility is per push, not per connection.** The publisher walks the connections the hub holds,
+asks `IProbeStatusService.CanReadAsync` for each user and the port mapping in that change, and
+sends only to the connections of users who may still read both the application and its server. A
+grant revoked while a tab is open therefore stops the pushes that follow, without closing the
+connection. A recipient that cannot be reached is logged and skipped so one failure does not
+abandon the rest of the round.
+
+**Traffic order.** A round commits its rows before it publishes, so a listener that reacts to a
+push by reading the API sees the state the push describes. A round records nothing for a mapping
+it did not contact: a mapping that is disabled, out of range or without a server address keeps its
+last stored result and `checked_at`.
+
+**Deployment shape.** The connection registry (`ProbeStatusConnections`) is in-process and SignalR
+runs without a backplane, so a push reaches only the connections held by the instance that recorded
+the change; the hosted service also runs on every instance, so two instances probe the same targets
+twice per interval. Deployments that scale the API horizontally need a backplane and a single
+probing instance. See [DEPLOYMENT.md](DEPLOYMENT.md) for the proxy and configuration side.
+
+**Data flow.**
+
+1. An owner or editor enables probing on a port mapping (`PUT /api/v1/probe-status/{id}/settings`),
+   choosing `TCP` or `HTTP` and, for HTTP, a path that starts with `/`.
+2. Each round picks the enabled mappings that pass the allow-list and probes them in parallel.
+3. Outcomes are committed: the latest row per port, one history row per transition, expired
+   history pruned in the same round.
+4. The publisher pushes each transition as `probeStatusChanged` to the permitted connections.
+5. The client contract: load the list over REST at start-up, apply a push to the row it names, and
+   reload the list after every reconnect so a change made while the channel was down is not missed.
+
 ### Error boundary
 
 The API uses Problem Details for unexpected errors and preserves explicit 400/404/409 responses for validation, absence, and conflict. A correlation ID is returned both as `X-Correlation-ID` and in the Problem Details extension. Detailed exceptions are logged without secrets; exception messages are not exposed to clients.

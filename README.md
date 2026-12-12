@@ -136,6 +136,7 @@ For detailed information, please refer to the following:
 - 📖 [API Documentation](docs/API.md) - Endpoints, DTOs, and examples.
 - 🗄️ [Database Guide](docs/DATABASE.md) - Schema, Relationships, and Views.
 - 🏗️ [Architecture Overview](docs/ARCHITECTURE.md) - Design patterns and UI visualization logic.
+- 🚀 [Deployment Guide](docs/DEPLOYMENT.md) - Start-up settings, runtime probing, reverse proxy.
 - 🕒 [Maintenance History](docs/HISTORY.md) - Records of refactorings and fixes.
 
 ---
