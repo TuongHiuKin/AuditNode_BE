@@ -91,6 +91,16 @@ builder.Services.AddSingleton<IValidateOptions<RuntimeProbeOptions>, RuntimeProb
 builder.Services.AddOptions<RuntimeProbeOptions>()
     .Bind(builder.Configuration.GetSection(RuntimeProbeOptions.SectionName))
     .ValidateOnStart();
+builder.Services.AddSingleton(new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false })
+{
+    // Each probe carries its own deadline, so the client never cancels a check early.
+    Timeout = System.Threading.Timeout.InfiniteTimeSpan
+});
+builder.Services.AddSingleton<PortProber>();
+builder.Services.AddSingleton(provider => new ProbeAddressAllowList(
+    provider.GetRequiredService<IOptions<RuntimeProbeOptions>>().Value));
+builder.Services.AddScoped<RuntimeProbeRound>();
+builder.Services.AddHostedService<RuntimeProbeService>();
 
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer();
