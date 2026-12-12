@@ -5,7 +5,9 @@ using AuditNode.Infrastructure.Identity;
 using AuditNode.Infrastructure.Data;
 using AuditNode.Infrastructure.Repositories;
 using AuditNode.Infrastructure.Security;
+using AuditNode.Infrastructure.Runtime;
 using AuditNode.Infrastructure.Services;
+using System.Data.Common;
 using System.Security.Claims;
 using System.Text;
 using Microsoft.AspNetCore.Identity;
@@ -25,6 +27,7 @@ using AuditNode.API.Services;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Extensions.Options;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -79,6 +82,14 @@ builder.Services.AddOptions<IdentityRuntimeOptions>()
     .Bind(builder.Configuration.GetSection("Identity"))
     .Validate(options => options.IsValid(),
         "Identity:Issuer, Identity:Audience and a SigningKey of at least 32 bytes are required.")
+    .ValidateOnStart();
+
+// Runtime probing is off until RuntimeProbe:AllowedRanges lists addresses or networks. The
+// interval, timeout, concurrency and history defaults live in RuntimeProbeOptions, so a later
+// decision about them is a configuration change.
+builder.Services.AddSingleton<IValidateOptions<RuntimeProbeOptions>, RuntimeProbeOptionsValidator>();
+builder.Services.AddOptions<RuntimeProbeOptions>()
+    .Bind(builder.Configuration.GetSection(RuntimeProbeOptions.SectionName))
     .ValidateOnStart();
 
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
@@ -313,6 +324,12 @@ builder.Services.AddSingleton<SignInThrottle>();
 builder.Services.AddScoped<ISystemAdminMutationLock, PostgresSystemAdminMutationLock>();
 builder.Services.AddScoped<IIdentityTokenIssuer, IdentityTokenIssuer>();
 builder.Services.AddScoped<IRefreshTokenStore, RefreshTokenStore>();
+builder.Services.AddOptions<RefreshTokenCleanupOptions>()
+    .Bind(builder.Configuration.GetSection(RefreshTokenCleanupOptions.SectionName))
+    .Validate(cleanup => cleanup.Interval > TimeSpan.Zero, "Identity:RefreshTokenCleanup:Interval must be positive.")
+    .Validate(cleanup => cleanup.Retention >= TimeSpan.Zero, "Identity:RefreshTokenCleanup:Retention must not be negative.")
+    .ValidateOnStart();
+builder.Services.AddHostedService<RefreshTokenCleanupService>();
 builder.Services.AddScoped<IdentityAuthService>();
 builder.Services.AddScoped<IIdentityAuthService>(provider => provider.GetRequiredService<IdentityAuthService>());
 builder.Services.AddScoped<IIdentityAdminService>(provider => provider.GetRequiredService<IdentityAuthService>());
@@ -435,6 +452,33 @@ await using (var startupScope = app.Services.CreateAsyncScope())
             startupScope.ServiceProvider,
             app.Configuration,
             startupScope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("AuditNode.Identity"));
+    }
+
+    // Migrations stay a manual step (some are destructive, see docs/DATABASE.md), so a schema
+    // behind the code is refused rather than served. Only relational providers carry migrations.
+    if (database.Database.IsRelational())
+    {
+        var startupLogger = startupScope.ServiceProvider.GetRequiredService<ILoggerFactory>()
+            .CreateLogger("AuditNode.Startup");
+        try
+        {
+            var pending = (await database.Database.GetPendingMigrationsAsync()).ToList();
+            if (pending.Count > 0)
+            {
+                var message =
+                    $"The database schema is behind the code: {pending.Count} migration(s) pending. " +
+                    "Run `dotnet AuditNode.API.dll --migrate-only` (or `docker run ... --migrate-only`) " +
+                    "before starting the API.";
+                startupLogger.LogError("{Message}", message);
+                throw new InvalidOperationException(message);
+            }
+        }
+        catch (DbException exception)
+        {
+            // An unreachable database is a readiness matter: the schema cannot be read, and
+            // /health/ready reports the outage instead of the process refusing to start.
+            startupLogger.LogWarning(exception, "Could not read pending migrations at startup.");
+        }
     }
 }
 

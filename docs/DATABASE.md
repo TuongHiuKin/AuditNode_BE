@@ -14,6 +14,8 @@ Application and server label joins carry `owner_user_id` and reference owner-con
 
 The repository cannot establish whether these migrations have been applied to any deployed database. Inspect that environment's `__EFMigrationsHistory` before rollout. `RemoveWorkspaceRuntime` is intentionally a destructive reset boundary and is not an in-place data-preserving upgrade for a populated legacy Workspace database; preserve a verified backup and use only an explicitly approved reset/migration procedure.
 
+The deploy steps — back up, run `--migrate-only`, then start the API — are in the README's [Deploy / upgrade](../README.md#deploy--upgrade) section.
+
 ### Required PostgreSQL regression suite
 
 Database-specific transaction, concurrency, constraint, and fresh-migration behavior lives in `AuditNode.Database.IntegrationTests`. The suite always creates disposable databases whose names use an allow-listed test prefix, migrates them to the current model, and drops only those databases during fixture cleanup. It must run against real PostgreSQL; EF InMemory results are not accepted as evidence for relational behavior.
@@ -111,6 +113,9 @@ The critical bridge between servers and applications, allowing many-to-many rela
 - `app_id` (FK → applications.id, Cascade Delete)
 - `port_number` (INT)
 - `protocol` (VARCHAR)
+- `probe_enabled` (BOOLEAN, default false, NOT NULL) - *runtime probing is opt-in per port*
+- `probe_kind` (VARCHAR(8), default `TCP`, NOT NULL) - *`TCP` or `HTTP`; `ck_port_mappings_probe_kind`*
+- `probe_http_path` (VARCHAR(500), nullable) - *relative path for `HTTP`; must start with `/` (`ck_port_mappings_probe_http_path`)*
 
 ### `external_services`
 Third-party destinations that live outside this deployment. Owner-scoped, so two teams may each register the same provider without seeing each other's row.
@@ -147,7 +152,38 @@ CONSTRAINT ck_app_dependencies_single_destination CHECK (
 
 Inserting a row with both destinations set, or neither, raises `23514` (check violation). Deleting an external service cascades its own dependencies; the application and port foreign keys keep their existing behavior.
 
+### `probe_results`
+Latest runtime probe outcome per port mapping. One row per port: the prober updates it in place and records transitions in `probe_status_changes`.
+- `id` (UUID, PK)
+- `port_mapping_id` (FK → port_mappings.id, Cascade Delete, UNIQUE) - *one latest row per port*
+- `status` (VARCHAR(8), NOT NULL) - *`UP`, `DOWN` or `UNKNOWN`; `ck_probe_results_status`*
+- `latency_ms` (INT, nullable) - *round trip of the last successful check*
+- `checked_at` (TIMESTAMPTZ, NOT NULL) - *when the prober last tried*
+- `changed_at` (TIMESTAMPTZ, NOT NULL) - *when `status` last changed*
+
+### `probe_status_changes`
+History of probe status transitions, which is what answers "since when is it down".
+- `id` (UUID, PK)
+- `port_mapping_id` (FK → port_mappings.id, Cascade Delete)
+- `old_status`, `new_status` (VARCHAR(8), NOT NULL) - *same closed set as `probe_results.status`*
+- `at` (TIMESTAMPTZ, NOT NULL) - *when the transition was observed*
+- Index `IX_probe_status_changes_port_mapping_id_at` on (`port_mapping_id`, `at`) for the per-port timeline.
+
+### Runtime probe settings
+`RuntimeProbe` section, bound by `RuntimeProbeOptions`. The defaults live in code, so the section can stay empty and probing stays off.
+| Key | Default | Meaning |
+|---|---|---|
+| `AllowedRanges` | empty | Addresses or CIDR networks the prober may contact; empty disables probing |
+| `IntervalSeconds` | 30 | Seconds between rounds for the same target |
+| `TimeoutSeconds` | 3 | Seconds per TCP connect or HTTP request |
+| `MaxParallel` | 20 | Targets checked at the same time |
+| `HistoryHours` | 24 | How long `probe_status_changes` rows are kept |
+
+Every value is validated at startup: an entry that is neither an address nor a network, or a non-positive number, stops the API with the offending key named. A range written with host bits set (`10.1.0.1/24`) is read as its network (`10.1.0.0/24`).
+
 Identity tables (`app_users`, `asp_net_*`, `refresh_tokens`) are created by `IdentityDbContext<AppUser, IdentityRole, string>` and use snake_case names. `refresh_tokens` stores a SHA-256 hash of the opaque token, never the token itself.
+
+Expired refresh tokens are removed by a background job (`RefreshTokenCleanupService`), not by the sign-in path. It runs every `Identity:RefreshTokenCleanup:Interval` (default `06:00:00`) and deletes rows whose `expires_at` is older than `now - Identity:RefreshTokenCleanup:Retention` (default `1.00:00:00`), in batches of 1000. A revoked row that has not yet expired is kept: family-based reuse detection still reads it until it expires. The defaults live in code, so both keys are optional.
 
 ---
 
