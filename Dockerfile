@@ -29,7 +29,7 @@ RUN dotnet publish AuditNode.API/AuditNode.API.csproj \
 # =============================================================================
 # Stage 2: Runtime
 # =============================================================================
-FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS runtime
 WORKDIR /app
 
 # Copy published output from build stage
