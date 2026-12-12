@@ -21,6 +21,14 @@ public sealed class LabelAccessService(
         CancellationToken cancellationToken = default) =>
         GetReadableIdsAsync(view, isServer: false, cancellationToken);
 
+    public Task<IReadOnlyList<Guid>> GetEditableServerIdsAsync(
+        CancellationToken cancellationToken = default) =>
+        GetEditableIdsAsync(isServer: true, cancellationToken);
+
+    public Task<IReadOnlyList<Guid>> GetEditableApplicationIdsAsync(
+        CancellationToken cancellationToken = default) =>
+        GetEditableIdsAsync(isServer: false, cancellationToken);
+
     public async Task<ResourceLabelAccessDto?> GetServerAccessAsync(
         Guid serverId,
         CancellationToken cancellationToken = default)
@@ -105,6 +113,58 @@ public sealed class LabelAccessService(
                      link.OwnerUserId == resource.OwnerUserId &&
                      businessLabelIds.Contains(link.LabelId))))
             .Select(resource => resource.Id)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Resources the caller may change: their own, plus what an editor grant covers - everything
+    /// an owner label covers, or the resources carrying a business label.
+    /// </summary>
+    private async Task<IReadOnlyList<Guid>> GetEditableIdsAsync(bool isServer, CancellationToken cancellationToken)
+    {
+        var userId = currentUser.UserId;
+        if (string.IsNullOrWhiteSpace(userId)) return [];
+
+        var scopes = await ActiveUserGrants(userId)
+            .Where(grant => grant.Permission == LabelGrantPermissions.Editor)
+            .Select(grant => new GrantScope(grant.LabelId, grant.Label!.OwnerUserId, grant.Label.Kind))
+            .ToListAsync(cancellationToken);
+        var ownerScopes = scopes
+            .Where(scope => scope.Kind == LabelKinds.Owner && scope.OwnerUserId is not null)
+            .Select(scope => scope.OwnerUserId!)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        var businessLabelIds = scopes
+            .Where(scope => scope.Kind == LabelKinds.Business)
+            .Select(scope => scope.LabelId)
+            .Distinct()
+            .ToList();
+
+        if (isServer)
+        {
+            return await context.Servers.IgnoreQueryFilters().AsNoTracking()
+                .Where(server => server.OwnerUserId != null &&
+                    (server.OwnerUserId == userId ||
+                     ownerScopes.Contains(server.OwnerUserId) ||
+                     context.ServerLabels.IgnoreQueryFilters().Any(link =>
+                         link.ServerId == server.Id &&
+                         link.OwnerUserId == server.OwnerUserId &&
+                         businessLabelIds.Contains(link.LabelId))))
+                .Select(server => server.Id)
+                .Distinct()
+                .ToListAsync(cancellationToken);
+        }
+
+        return await context.Applications.IgnoreQueryFilters().AsNoTracking()
+            .Where(application => application.OwnerUserId != null &&
+                (application.OwnerUserId == userId ||
+                 ownerScopes.Contains(application.OwnerUserId) ||
+                 context.ApplicationLabels.IgnoreQueryFilters().Any(link =>
+                     link.ApplicationId == application.Id &&
+                     link.OwnerUserId == application.OwnerUserId &&
+                     businessLabelIds.Contains(link.LabelId))))
+            .Select(application => application.Id)
             .Distinct()
             .ToListAsync(cancellationToken);
     }

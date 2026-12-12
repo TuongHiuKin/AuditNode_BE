@@ -86,6 +86,16 @@ Each `DependencyItemDto` carries **exactly one destination**: either `DestAppId`
 
 Topology application nodes use `PortMappingId` as stable node identity and also expose typed `AppId`, `ServerId`, and `PortMappingId`. Server nodes expose `ServerId`. A connection retains `SourceAppId`, `TargetAppId`, `DestinationPortMappingId`, and `DestinationServerId`. State nodes preserve node/frame type, parent, position, size, label, and reference; edges preserve endpoints, handles, type, label, and reference. Validation rejects empty IDs, missing or cross-owner references, invalid parents, cycles, self-loops, duplicate identities, and destination mappings that do not belong to the destination application. Separate `/frames` and `/topology/sync` routes are not part of the canonical contract.
 
+### Runtime probe status
+
+| Method | Route | Access | Notes |
+|---|---|---|---|
+| GET | `/api/v1/probe-status` | Any signed-in user | Every port mapping the caller can read, with its latest status; `canEdit` says whether the caller may change its settings |
+| GET | `/api/v1/probe-status/{portMappingId}/history` | Any signed-in user | Status transitions inside the retention window (`RuntimeProbe:HistoryHours`, default 24); 404 when the port mapping is not readable |
+| PUT | `/api/v1/probe-status/{portMappingId}/settings` | Owner or editor | Enables probing and sets `kind` (`TCP` or `HTTP`) and, for HTTP, `httpPath`; 403 when the port mapping is readable but not editable |
+
+Visibility follows the catalog: a port mapping is returned only when the caller can read both its application and its server (owner, or an owner or business label grant). A caller who cannot read the port mapping receives 404, so an identifier outside their catalog is not confirmed to exist. Probing only contacts addresses listed in `RuntimeProbe:AllowedRanges`; with no ranges nothing is probed.
+
 ### Administration console
 
 | Method | Route | Access | Notes |
