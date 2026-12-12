@@ -8,6 +8,12 @@ public interface ILabelAccessService
         CatalogView view,
         CancellationToken cancellationToken = default);
 
+    Task<IReadOnlyList<Guid>> GetEditableServerIdsAsync(
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<Guid>> GetEditableApplicationIdsAsync(
+        CancellationToken cancellationToken = default);
+
     Task<IReadOnlyList<Guid>> GetReadableApplicationIdsAsync(
         CatalogView view,
         CancellationToken cancellationToken = default);
