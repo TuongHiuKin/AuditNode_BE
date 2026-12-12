@@ -5,6 +5,7 @@ using AuditNode.Infrastructure.Identity;
 using AuditNode.Infrastructure.Data;
 using AuditNode.Infrastructure.Repositories;
 using AuditNode.Infrastructure.Security;
+using AuditNode.Infrastructure.Runtime;
 using AuditNode.Infrastructure.Services;
 using System.Data.Common;
 using System.Security.Claims;
@@ -26,6 +27,7 @@ using AuditNode.API.Services;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Extensions.Options;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -80,6 +82,14 @@ builder.Services.AddOptions<IdentityRuntimeOptions>()
     .Bind(builder.Configuration.GetSection("Identity"))
     .Validate(options => options.IsValid(),
         "Identity:Issuer, Identity:Audience and a SigningKey of at least 32 bytes are required.")
+    .ValidateOnStart();
+
+// Runtime probing is off until RuntimeProbe:AllowedRanges lists addresses or networks. The
+// interval, timeout, concurrency and history defaults live in RuntimeProbeOptions, so a later
+// decision about them is a configuration change.
+builder.Services.AddSingleton<IValidateOptions<RuntimeProbeOptions>, RuntimeProbeOptionsValidator>();
+builder.Services.AddOptions<RuntimeProbeOptions>()
+    .Bind(builder.Configuration.GetSection(RuntimeProbeOptions.SectionName))
     .ValidateOnStart();
 
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
