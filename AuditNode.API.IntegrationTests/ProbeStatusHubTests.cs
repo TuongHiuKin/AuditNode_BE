@@ -1,3 +1,4 @@
+using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using AuditNode.API.Hubs;
 using AuditNode.API.Services;
@@ -112,6 +113,34 @@ public sealed class ProbeStatusHubTests(AuditNodeWebApplicationFactory factory)
         await Task.Delay(TimeSpan.FromSeconds(1));
         lock (received) received.Should().ContainSingle(
             "visibility is re-read for every push, not only when the connection opened");
+    }
+
+    [Fact]
+    public async Task The_connection_is_closed_when_the_access_token_expires()
+    {
+        var user = NewUser();
+        var issued = await factory.CreateTokenAsync(user);
+        var claims = new JwtSecurityTokenHandler().ReadJwtToken(issued).Claims;
+        var sessionId = Guid.Parse(claims.Single(claim => claim.Type == "sid").Value);
+        var stamp = claims.Single(claim => claim.Type == "sst").Value;
+
+        // The issuer's normal lifetime is minutes; this one expires while the test watches, which
+        // is the only way to observe the server closing an open connection without waiting.
+        var shortLived = factory.Tokens.CreateToken(
+            user, sessionId: sessionId, securityStamp: stamp, expires: DateTime.UtcNow.AddSeconds(2));
+
+        await using var connection = BuildConnection(shortLived);
+        var closed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        connection.Closed += _ =>
+        {
+            closed.TrySetResult(true);
+            return Task.CompletedTask;
+        };
+
+        await connection.StartAsync();
+
+        var closedInTime = await Task.WhenAny(closed.Task, Task.Delay(TimeSpan.FromSeconds(15))) == closed.Task;
+        closedInTime.Should().BeTrue("the server closes the connection once the access token expires");
     }
 
     private static ProbeStatusChangeNotice ChangeNotice(

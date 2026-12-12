@@ -618,8 +618,10 @@ app.MapHealthChecks("/health/ready", new HealthCheckOptions
 // Map controllers
 app.MapControllers();
 
-// The hub sits under the same /api prefix and the same token as the REST API.
-app.MapHub<ProbeStatusHub>(ProbeStatusHub.Route);
+// The hub sits under the same /api prefix and the same token as the REST API. A connection
+// outlives the request that opened it, so the session checks that ran when it connected are not
+// repeated; closing it when the token expires bounds that window to one token lifetime.
+app.MapHub<ProbeStatusHub>(ProbeStatusHub.Route, options => options.CloseOnAuthenticationExpiration = true);
 
 app.Run();
 

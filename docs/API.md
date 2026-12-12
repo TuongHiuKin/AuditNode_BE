@@ -104,6 +104,8 @@ Visibility follows the catalog: a port mapping is returned only when the caller 
 
 The hub reads the access token from the `Authorization` header, or from the `access_token` query parameter when the transport is a WebSocket handshake, where a browser cannot set a header. A connection is refused without a valid token bound to a live session.
 
+The connection is closed when the access token expires, so a session that is revoked after the channel opened keeps it only until then; the client reconnects with a fresh token. Label grants are not affected by this: they are re-read for every push.
+
 Every transition is pushed to the permitted connections as `probeStatusChanged` with `{ portMappingId, oldStatus, newStatus, latencyMs, checkedAt, changedAt }`. The visibility rule is re-evaluated for each push rather than at connect time, so a user receives a change only while they can still read both the port mapping's application and its server; a grant revoked while the tab is open stops the pushes that follow. A round that finds the same status records no transition and pushes nothing.
 
 ### Administration console
