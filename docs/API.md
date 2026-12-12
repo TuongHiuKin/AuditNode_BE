@@ -96,6 +96,16 @@ Topology application nodes use `PortMappingId` as stable node identity and also 
 
 Visibility follows the catalog: a port mapping is returned only when the caller can read both its application and its server (owner, or an owner or business label grant). A caller who cannot read the port mapping receives 404, so an identifier outside their catalog is not confirmed to exist. Probing only contacts addresses listed in `RuntimeProbe:AllowedRanges`; with no ranges nothing is probed.
 
+### Live probe status (SignalR)
+
+| Method | Route | Access | Notes |
+|---|---|---|---|
+| WebSocket / SSE / long polling | `/api/v1/probe-status/hub` | Any signed-in user | Push channel for probe status changes; same access token as the REST API |
+
+The hub reads the access token from the `Authorization` header, or from the `access_token` query parameter when the transport is a WebSocket handshake, where a browser cannot set a header. A connection is refused without a valid token bound to a live session.
+
+Every transition is pushed to the permitted connections as `probeStatusChanged` with `{ portMappingId, oldStatus, newStatus, latencyMs, checkedAt, changedAt }`. The visibility rule is re-evaluated for each push rather than at connect time, so a user receives a change only while they can still read both the port mapping's application and its server; a grant revoked while the tab is open stops the pushes that follow. A round that finds the same status records no transition and pushes nothing.
+
 ### Administration console
 
 | Method | Route | Access | Notes |

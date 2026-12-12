@@ -18,6 +18,7 @@ using FluentValidation.AspNetCore;
 using FluentValidation;
 using Scalar.AspNetCore;
 using AuditNode.API.Security;
+using AuditNode.API.Hubs;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
@@ -102,6 +103,12 @@ builder.Services.AddSingleton(provider => new ProbeAddressAllowList(
 builder.Services.AddScoped<RuntimeProbeRound>();
 builder.Services.AddHostedService<RuntimeProbeService>();
 
+// The live channel: the prober publishes through this interface, so a probe round can be
+// exercised without a hub. A connection is registered per user so a push can be filtered.
+builder.Services.AddSignalR();
+builder.Services.AddSingleton<ProbeStatusConnections>();
+builder.Services.AddScoped<IProbeStatusChangePublisher, SignalRProbeStatusPublisher>();
+
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer();
 builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
@@ -129,6 +136,19 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
         };
         jwt.Events = new JwtBearerEvents
         {
+            // A browser cannot set a header on a WebSocket handshake, so a hub client presents its
+            // token as `access_token` in the query. Only the hub route reads it; every other
+            // request stays on the Authorization header.
+            OnMessageReceived = context =>
+            {
+                if (context.HttpContext.Request.Path.StartsWithSegments(ProbeStatusHub.Route))
+                {
+                    var queryToken = context.Request.Query["access_token"];
+                    if (!string.IsNullOrEmpty(queryToken)) context.Token = queryToken;
+                }
+
+                return Task.CompletedTask;
+            },
             // Runs on every authenticated request. A JWT alone cannot express "this session was
             // revoked", so the state that matters is re-read from the database: the session row
             // must still exist and be live, the account must still be enabled, and the security
@@ -597,6 +617,9 @@ app.MapHealthChecks("/health/ready", new HealthCheckOptions
 
 // Map controllers
 app.MapControllers();
+
+// The hub sits under the same /api prefix and the same token as the REST API.
+app.MapHub<ProbeStatusHub>(ProbeStatusHub.Route);
 
 app.Run();
 

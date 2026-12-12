@@ -25,4 +25,16 @@ public interface ILabelAccessService
     Task<ResourceLabelAccessDto?> GetApplicationAccessAsync(
         Guid applicationId,
         CancellationToken cancellationToken = default);
+
+    /// <summary>The same rule for a named user, used when pushing to a connection.</summary>
+    Task<ResourceLabelAccessDto?> GetServerAccessAsync(
+        string userId,
+        Guid serverId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>The same rule for a named user, used when pushing to a connection.</summary>
+    Task<ResourceLabelAccessDto?> GetApplicationAccessAsync(
+        string userId,
+        Guid applicationId,
+        CancellationToken cancellationToken = default);
 }

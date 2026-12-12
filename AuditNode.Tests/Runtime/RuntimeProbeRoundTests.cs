@@ -3,6 +3,8 @@ using System.Net;
 using AuditNode.Domain.Constants;
 using AuditNode.Domain.Entities;
 using AuditNode.Infrastructure.Data;
+using AuditNode.Application.DTOs;
+using AuditNode.Application.Interfaces;
 using AuditNode.Infrastructure.Runtime;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
@@ -187,16 +189,62 @@ public sealed class RuntimeProbeRoundTests
         listener.MaxConcurrent.Should().Be(2);
     }
 
+    [Fact]
+    public async Task A_transition_is_published_once_and_an_unchanged_round_publishes_nothing()
+    {
+        await using var context = NewContext();
+        await using var listener = LocalListener.Closing();
+        var mappingId = await SeedAsync(context, "127.0.0.1", listener.Port, enabled: true);
+        var clock = new TestClock(Start);
+        var published = new RecordingPublisher();
+        var round = Round(context, clock, Allowed("127.0.0.1"), published);
+
+        await round.RunOnceAsync();
+
+        var first = published.Notices.Should().ContainSingle().Subject;
+        first.PortMappingId.Should().Be(mappingId);
+        first.OldStatus.Should().Be(ProbeStatuses.Unknown);
+        first.NewStatus.Should().Be(ProbeStatuses.Up);
+        first.CheckedAt.Should().Be(clock.GetUtcNow().UtcDateTime);
+
+        clock.Now = Start.AddSeconds(30);
+        await round.RunOnceAsync();
+
+        published.Notices.Should().ContainSingle("a round that finds the same status records no transition");
+
+        await listener.DisposeAsync();
+        await round.RunOnceAsync();
+
+        published.Notices.Should().HaveCount(2);
+        published.Notices[1].OldStatus.Should().Be(ProbeStatuses.Up);
+        published.Notices[1].NewStatus.Should().Be(ProbeStatuses.Down);
+    }
+
     private static RuntimeProbeOptions Allowed(params string[] ranges) =>
         new() { AllowedRanges = ranges, TimeoutSeconds = 2, HistoryHours = 24, MaxParallel = 4 };
 
-    private static RuntimeProbeRound Round(AuditDbContext context, TestClock clock, RuntimeProbeOptions options) =>
+    private static RuntimeProbeRound Round(
+        AuditDbContext context, TestClock clock, RuntimeProbeOptions options, RecordingPublisher? publisher = null) =>
         new(
             context,
             new PortProber(new HttpClient(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false })),
             new ProbeAddressAllowList(options),
             Options.Create(options),
-            clock);
+            clock,
+            publisher ?? new RecordingPublisher());
+
+    /// <summary>Keeps what a round would have pushed, so publishing is measured without a hub.</summary>
+    private sealed class RecordingPublisher : IProbeStatusChangePublisher
+    {
+        public List<ProbeStatusChangeNotice> Notices { get; } = [];
+
+        public Task PublishAsync(
+            ProbeStatusChangeNotice notice, CancellationToken cancellationToken = default)
+        {
+            Notices.Add(notice);
+            return Task.CompletedTask;
+        }
+    }
 
     private static AuditDbContext NewContext() =>
         new(new DbContextOptionsBuilder<AuditDbContext>()
