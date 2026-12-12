@@ -1,6 +1,5 @@
 using AuditNode.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace AuditNode.API.IntegrationTests.Fixtures;
 
@@ -13,10 +12,14 @@ internal static class TestDatabase
         ?? throw new InvalidOperationException(
             $"Set {EnvironmentVariable} to a disposable PostgreSQL database before running API integration tests.");
 
-    public static async Task MigrateAsync(IServiceProvider services)
+    /// <summary>
+    /// Migrates before a host is built: the API refuses to start on a schema that is behind the
+    /// code, so a fixture that migrated after starting would never get as far as its first test.
+    /// </summary>
+    public static async Task MigrateAsync(string connectionString)
     {
-        await using var scope = services.CreateAsyncScope();
-        var database = scope.ServiceProvider.GetRequiredService<AuditDbContext>();
+        var options = new DbContextOptionsBuilder<AuditDbContext>().UseNpgsql(connectionString).Options;
+        await using var database = new AuditDbContext(options);
         await database.Database.MigrateAsync();
     }
 }

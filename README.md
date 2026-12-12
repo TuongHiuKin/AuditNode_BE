@@ -113,6 +113,22 @@ AuditNode.Backend/
 
 ---
 
+## Deploy / upgrade
+
+Migrations are a manual step: some are destructive, so the API never applies them on startup. A
+schema that is behind the code refuses to start and names the command that fixes it.
+
+1. **Back up** the database and confirm the backup restores.
+2. **Apply pending migrations** with the API binary and nothing else:
+   ```bash
+   dotnet AuditNode.API.dll --migrate-only
+   docker run --rm --env-file <env-file> <image> --migrate-only
+   ```
+3. **Start the API** as usual.
+
+See [docs/DATABASE.md](docs/DATABASE.md) for the migration chain and the destructive-migration
+notes.
+
 ## Documentation
 
 For detailed information, please refer to the following:
