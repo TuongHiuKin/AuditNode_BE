@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Options;
 using System.Net;
 using AuditNode.Domain.Constants;
 using AuditNode.Domain.Entities;
@@ -194,7 +195,7 @@ public sealed class RuntimeProbeRoundTests
             context,
             new PortProber(new HttpClient(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false })),
             new ProbeAddressAllowList(options),
-            options,
+            Options.Create(options),
             clock);
 
     private static AuditDbContext NewContext() =>

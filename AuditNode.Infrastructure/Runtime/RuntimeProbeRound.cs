@@ -3,6 +3,7 @@ using AuditNode.Domain.Constants;
 using AuditNode.Domain.Entities;
 using AuditNode.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace AuditNode.Infrastructure.Runtime;
 
@@ -15,7 +16,7 @@ public sealed class RuntimeProbeRound(
     AuditDbContext context,
     PortProber prober,
     ProbeAddressAllowList allowList,
-    RuntimeProbeOptions options,
+    IOptions<RuntimeProbeOptions> options,
     TimeProvider timeProvider)
 {
     /// <summary>Returns how many targets were checked.</summary>
@@ -27,10 +28,11 @@ public sealed class RuntimeProbeRound(
         if (candidates.Count == 0) return 0;
 
         var outcomes = new ConcurrentBag<(Guid PortMappingId, ProbeOutcome Outcome)>();
-        var timeout = TimeSpan.FromSeconds(options.TimeoutSeconds);
+        var settings = options.Value;
+        var timeout = TimeSpan.FromSeconds(settings.TimeoutSeconds);
         var parallelism = new ParallelOptions
         {
-            MaxDegreeOfParallelism = options.MaxParallel,
+            MaxDegreeOfParallelism = settings.MaxParallel,
             CancellationToken = cancellationToken
         };
 
@@ -130,7 +132,17 @@ public sealed class RuntimeProbeRound(
 
     private async Task PruneAsync(DateTime now, CancellationToken cancellationToken)
     {
-        var cutoff = now.AddHours(-options.HistoryHours);
+        var cutoff = now.AddHours(-options.Value.HistoryHours);
+
+        if (context.Database.IsRelational())
+        {
+            await context.ProbeStatusChanges
+                .Where(change => change.At < cutoff)
+                .ExecuteDeleteAsync(cancellationToken);
+            return;
+        }
+
+        // The in-memory provider used by the unit tests has no set-based delete.
         var expired = await context.ProbeStatusChanges
             .Where(change => change.At < cutoff)
             .ToListAsync(cancellationToken);
