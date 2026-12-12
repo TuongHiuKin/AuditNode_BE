@@ -92,9 +92,11 @@ Topology application nodes use `PortMappingId` as stable node identity and also 
 |---|---|---|---|
 | GET | `/api/v1/probe-status` | Any signed-in user | Every port mapping the caller can read, with its latest status; `canEdit` says whether the caller may change its settings |
 | GET | `/api/v1/probe-status/{portMappingId}/history` | Any signed-in user | Status transitions inside the retention window (`RuntimeProbe:HistoryHours`, default 24); 404 when the port mapping is not readable |
-| PUT | `/api/v1/probe-status/{portMappingId}/settings` | Owner or editor | Enables probing and sets `kind` (`TCP` or `HTTP`) and, for HTTP, `httpPath`; 403 when the port mapping is readable but not editable |
+| PUT | `/api/v1/probe-status/{portMappingId}/settings` | Owner or editor | Enables probing and sets `kind` (`TCP` or `HTTP`) and, for HTTP, `httpPath` (must start with `/`, at most 500 characters; otherwise 400); 403 when the port mapping is readable but not editable |
 
 Visibility follows the catalog: a port mapping is returned only when the caller can read both its application and its server (owner, or an owner or business label grant). A caller who cannot read the port mapping receives 404, so an identifier outside their catalog is not confirmed to exist. Probing only contacts addresses listed in `RuntimeProbe:AllowedRanges`; with no ranges nothing is probed.
+
+A mapping that has never produced a check is returned with `status` `UNKNOWN` and a null `checkedAt`; `probeEnabled` says whether the prober will contact it at all.
 
 ### Live probe status (SignalR)
 
