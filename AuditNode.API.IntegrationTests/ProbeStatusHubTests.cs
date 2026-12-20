@@ -8,6 +8,7 @@ using AuditNode.Application.Interfaces;
 using AuditNode.Domain.Constants;
 using AuditNode.Domain.Entities;
 using AuditNode.Infrastructure.Data;
+using AuditNode.Infrastructure.Services;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.SignalR.Client;
@@ -143,6 +144,72 @@ public sealed class ProbeStatusHubTests(AuditNodeWebApplicationFactory factory)
         closedInTime.Should().BeTrue("the server closes the connection once the access token expires");
     }
 
+    [Fact]
+    public async Task Signing_out_of_one_session_closes_that_connection_and_keeps_the_other()
+    {
+        var user = NewUser();
+        var seeded = await SeedPortMappingAsync(user);
+
+        var firstToken = await factory.CreateTokenAsync(user);
+        var secondToken = await factory.CreateTokenAsync(user);
+        var firstSession = SessionIdOf(firstToken);
+
+        await using var first = await ConnectAsync(firstToken);
+        await using var second = await ConnectAsync(secondToken);
+
+        var firstReceived = 0;
+        var secondArrived = new SemaphoreSlim(0);
+        first.On<ProbeStatusChangeNotice>(SignalRProbeStatusPublisher.EventName, _ =>
+            Interlocked.Increment(ref firstReceived));
+        second.On<ProbeStatusChangeNotice>(SignalRProbeStatusPublisher.EventName, _ => secondArrived.Release());
+
+        var closed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        first.Closed += _ =>
+        {
+            closed.TrySetResult(true);
+            return Task.CompletedTask;
+        };
+
+        // The same call the sign-out endpoint makes: the whole family behind one sign-in dies,
+        // and the user's other device keeps its own family.
+        await RevokeSessionAsync(firstSession);
+        await PublishAsync(ChangeNotice(seeded.PortMappingId));
+
+        (await secondArrived.WaitAsync(Wait)).Should().BeTrue("the second session is still live");
+        var closedInTime = await Task.WhenAny(closed.Task, Task.Delay(Wait)) == closed.Task;
+        closedInTime.Should().BeTrue("the signed-out session must not keep an open channel");
+        Volatile.Read(ref firstReceived).Should().Be(0, "a dead session must not receive a change");
+        second.State.Should().Be(HubConnectionState.Connected);
+    }
+
+    [Fact]
+    public async Task Disabling_the_account_closes_the_connection_and_stops_the_changes()
+    {
+        var user = NewUser();
+        var seeded = await SeedPortMappingAsync(user);
+
+        await using var connection = await ConnectAsync(await factory.CreateTokenAsync(user));
+
+        var received = 0;
+        connection.On<ProbeStatusChangeNotice>(SignalRProbeStatusPublisher.EventName, _ =>
+            Interlocked.Increment(ref received));
+
+        var closed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        connection.Closed += _ =>
+        {
+            closed.TrySetResult(true);
+            return Task.CompletedTask;
+        };
+
+        // The admin endpoint sets the flag and rotates the stamp together.
+        await factory.SetLockedOutAsync(user);
+        await PublishAsync(ChangeNotice(seeded.PortMappingId));
+
+        var closedInTime = await Task.WhenAny(closed.Task, Task.Delay(Wait)) == closed.Task;
+        closedInTime.Should().BeTrue("a disabled account must not keep an open channel");
+        Volatile.Read(ref received).Should().Be(0, "a disabled account must not receive a change");
+    }
+
     private static ProbeStatusChangeNotice ChangeNotice(
         Guid portMappingId,
         string oldStatus = ProbeStatuses.Unknown,
@@ -155,6 +222,17 @@ public sealed class ProbeStatusHubTests(AuditNodeWebApplicationFactory factory)
         await using var scope = factory.Services.CreateAsyncScope();
         var publisher = scope.ServiceProvider.GetRequiredService<IProbeStatusChangePublisher>();
         await publisher.PublishAsync(notice);
+    }
+
+    private static Guid SessionIdOf(string token) =>
+        Guid.Parse(new JwtSecurityTokenHandler().ReadJwtToken(token).Claims
+            .Single(claim => claim.Type == IdentityTokenIssuer.SessionIdClaim).Value);
+
+    private async Task RevokeSessionAsync(Guid sessionId)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<IRefreshTokenStore>();
+        await store.RevokeFamilyAsync(sessionId);
     }
 
     private async Task<HubConnection> ConnectAsync(string token)

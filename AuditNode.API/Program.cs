@@ -173,61 +173,24 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
                 return Task.CompletedTask;
             },
             // Runs on every authenticated request. A JWT alone cannot express "this session was
-            // revoked", so the state that matters is re-read from the database: the session row
-            // must still exist and be live, the account must still be enabled, and the security
-            // stamp must match the one baked into the token. Nothing is cached at this stage;
-            // correctness first, and the cost is one indexed lookup per request.
+            // revoked", so the session state is re-read from the database. The rule lives in
+            // SessionLiveness because the hub publisher applies the same one to connections that
+            // outlive the request that opened them.
             OnTokenValidated = async context =>
             {
                 var principal = context.Principal;
                 if (principal is null) { context.Fail("Missing principal."); return; }
 
                 var services = context.HttpContext.RequestServices;
-                var userManager = services.GetRequiredService<UserManager<AppUser>>();
-                var tokenStore = services.GetRequiredService<IRefreshTokenStore>();
+                var failure = await SessionLiveness.CheckAsync(
+                    services.GetRequiredService<UserManager<AppUser>>(),
+                    services.GetRequiredService<IRefreshTokenStore>(),
+                    principal.FindFirstValue(ClaimTypes.NameIdentifier),
+                    principal.FindFirstValue(IdentityTokenIssuer.SessionIdClaim),
+                    principal.FindFirstValue(IdentityTokenIssuer.SecurityStampClaim),
+                    context.HttpContext.RequestAborted);
 
-                var userId = principal.FindFirstValue(ClaimTypes.NameIdentifier);
-                var sessionClaim = principal.FindFirstValue(IdentityTokenIssuer.SessionIdClaim);
-                var stampClaim = principal.FindFirstValue(IdentityTokenIssuer.SecurityStampClaim);
-
-                if (string.IsNullOrWhiteSpace(userId) ||
-                    string.IsNullOrWhiteSpace(sessionClaim) ||
-                    string.IsNullOrWhiteSpace(stampClaim))
-                {
-                    // Tokens minted before sessions existed carry no sid/sst. Rejecting them is
-                    // deliberate: they cannot be revoked, so honouring them would leave a
-                    // permanent hole. The user refreshes or signs in again.
-                    context.Fail("Token is not bound to a session.");
-                    return;
-                }
-
-                if (!Guid.TryParse(sessionClaim, out var sessionId))
-                {
-                    context.Fail("Session claim is malformed.");
-                    return;
-                }
-
-                var user = await userManager.FindByIdAsync(userId);
-                if (user is null) { context.Fail("User no longer exists."); return; }
-
-                if (!string.Equals(user.SecurityStamp ?? string.Empty, stampClaim, StringComparison.Ordinal))
-                {
-                    context.Fail("Security stamp changed.");
-                    return;
-                }
-
-                // Administrative disablement, not LockoutEnd. Identity writes LockoutEnd when it
-                // throttles failed passwords, and that is something anyone who knows a username
-                // can trigger — honouring it here would let a stranger end the real user's session
-                // by guessing wrong ten times.
-                if (user.IsDisabled)
-                {
-                    context.Fail("User is disabled.");
-                    return;
-                }
-
-                if (!await tokenStore.HasActiveInFamilyAsync(sessionId, context.HttpContext.RequestAborted))
-                    context.Fail("Session has no live refresh token.");
+                if (failure is not null) context.Fail(failure);
             },
             OnAuthenticationFailed = context => {
                 context.HttpContext.RequestServices
