@@ -59,6 +59,26 @@ public sealed class ProbeStatusHubLoggingTests
             "otherwise the absence of the token above would prove nothing");
     }
 
+    /// <summary>
+    /// A rule that names the provider is preferred over one that does not, before category length
+    /// is compared, so the cap has to exist for each provider as well.
+    /// </summary>
+    [Fact]
+    public async Task A_provider_scoped_log_level_still_writes_no_hub_token()
+    {
+        await using var captured = await CapturedHost.StartAsync(
+            aspNetCoreLevel: null,
+            hostingDiagnosticsLevel: null,
+            providerScopedLevel: LogLevel.Information);
+
+        var token = await captured.Factory.CreateTokenAsync($"log-user-{Guid.NewGuid():N}");
+        await NegotiateAsync(captured.Factory, token);
+
+        captured.Logs.Messages.Should().NotContain(
+            message => message.Contains(token, StringComparison.Ordinal),
+            "a provider-scoped Information rule must not beat the cap either");
+    }
+
     private static async Task NegotiateAsync(AuditNodeWebApplicationFactory factory, string token)
     {
         using var client = factory.CreateHttpsClient();
@@ -83,9 +103,11 @@ public sealed class ProbeStatusHubLoggingTests
 
         public static async Task<CapturedHost> StartAsync(
             LogLevel? aspNetCoreLevel,
-            LogLevel? hostingDiagnosticsLevel = null)
+            LogLevel? hostingDiagnosticsLevel = null,
+            LogLevel? providerScopedLevel = null)
         {
-            var host = new CapturedHost(new CapturingFactory(aspNetCoreLevel, hostingDiagnosticsLevel));
+            var host = new CapturedHost(
+                new CapturingFactory(aspNetCoreLevel, hostingDiagnosticsLevel, providerScopedLevel));
             await host._factory.InitializeAsync();
             _ = host._factory.Server;
             return host;
@@ -105,12 +127,17 @@ public sealed class ProbeStatusHubLoggingTests
     {
         private readonly LogLevel? _aspNetCoreLevel;
         private readonly LogLevel? _hostingDiagnosticsLevel;
+        private readonly LogLevel? _providerScopedLevel;
 
-        public CapturingFactory(LogLevel? aspNetCoreLevel, LogLevel? hostingDiagnosticsLevel)
+        public CapturingFactory(
+            LogLevel? aspNetCoreLevel,
+            LogLevel? hostingDiagnosticsLevel,
+            LogLevel? providerScopedLevel = null)
             : base(TestDatabase.RequireConnectionString())
         {
             _aspNetCoreLevel = aspNetCoreLevel;
             _hostingDiagnosticsLevel = hostingDiagnosticsLevel;
+            _providerScopedLevel = providerScopedLevel;
         }
 
         public CollectingLoggerProvider Logs { get; } = new();
@@ -119,16 +146,23 @@ public sealed class ProbeStatusHubLoggingTests
         {
             base.ConfigureWebHost(builder);
 
-            if (_aspNetCoreLevel is not null)
+            var settings = new Dictionary<string, string?>
             {
-                builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
-                    new Dictionary<string, string?>
-                    {
-                        ["Logging:LogLevel:Microsoft.AspNetCore"] = _aspNetCoreLevel.Value.ToString(),
-                        ["Logging:LogLevel:Microsoft.AspNetCore.Hosting.Diagnostics"] =
-                            _hostingDiagnosticsLevel?.ToString() ?? string.Empty
-                    }.Where(entry => entry.Value is { Length: > 0 })
-                        .ToDictionary(entry => entry.Key, entry => entry.Value)));
+                ["Logging:LogLevel:Microsoft.AspNetCore"] = _aspNetCoreLevel?.ToString(),
+                ["Logging:LogLevel:Microsoft.AspNetCore.Hosting.Diagnostics"] =
+                    _hostingDiagnosticsLevel?.ToString(),
+
+                // A rule under a provider name beats a provider-agnostic one, which is the case
+                // the cap has to survive.
+                [$"Logging:{typeof(CollectingLoggerProvider).FullName}:LogLevel:Microsoft.AspNetCore"] =
+                    _providerScopedLevel?.ToString()
+            }.Where(entry => entry.Value is { Length: > 0 })
+                .ToDictionary(entry => entry.Key, entry => entry.Value);
+
+            if (settings.Count > 0)
+            {
+                builder.ConfigureAppConfiguration((_, configuration) =>
+                    configuration.AddInMemoryCollection(settings));
             }
 
             builder.ConfigureLogging(logging => logging.AddProvider(Logs));

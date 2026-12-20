@@ -42,6 +42,15 @@ builder.Services.Configure<LoggerFilterOptions>(filterOptions =>
 {
     const string hostRequestLine = "Microsoft.AspNetCore.Hosting.Diagnostics";
 
+    // A rule that names a provider is preferred over one that does not, before category length is
+    // compared, so the cap is written once without a provider and once for every provider a
+    // configured rule mentions.
+    var providerNames = filterOptions.Rules
+        .Select(rule => rule.ProviderName)
+        .Where(name => !string.IsNullOrWhiteSpace(name))
+        .Distinct(StringComparer.Ordinal)
+        .ToList();
+
     for (var index = filterOptions.Rules.Count - 1; index >= 0; index--)
     {
         if (string.Equals(filterOptions.Rules[index].CategoryName, hostRequestLine, StringComparison.Ordinal))
@@ -53,6 +62,15 @@ builder.Services.Configure<LoggerFilterOptions>(filterOptions =>
         categoryName: hostRequestLine,
         logLevel: LogLevel.Warning,
         filter: null));
+
+    foreach (var providerName in providerNames)
+    {
+        filterOptions.Rules.Add(new LoggerFilterRule(
+            providerName: providerName,
+            categoryName: hostRequestLine,
+            logLevel: LogLevel.Warning,
+            filter: null));
+    }
 });
 
 // Add services to the container
