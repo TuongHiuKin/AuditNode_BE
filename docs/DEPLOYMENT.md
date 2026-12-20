@@ -99,6 +99,33 @@ break silently behind a proxy:
    header, so the client presents the access token as `access_token` in the query. A proxy that
    rewrites or strips query parameters refuses every connection.
 
+3. **The query string must stay out of the access log.** The same token is part of the request
+   line, and the default `combined` format logs `$request`, which includes it. Log this location
+   with `$uri` (the path without arguments) instead:
+
+   ```nginx
+   # http block
+   log_format hub_no_query '$remote_addr - $remote_user [$time_local] '
+                           '"$request_method $uri $server_protocol" $status $body_bytes_sent '
+                           '"$http_referer" "$http_user_agent"';
+
+   # server block, inside the hub location
+   location /api/v1/probe-status/hub {
+       # ...
+       access_log /var/log/nginx/auditnode-hub.log hub_no_query;
+   }
+   ```
+
+   `access_log off;` in that location is the other correct choice when hub traffic does not need
+   to be counted. Any other proxy needs the same rule: keep query strings out of the log line for
+   this location, or do not log it at all.
+
+   The API side already avoids the same problem: `appsettings.json` sets
+   `Logging:LogLevel:Microsoft.AspNetCore` to `Warning`, which keeps the hosting layer from
+   writing request lines. Raising that category to `Information` writes the full URL, token
+   included, so keep it at `Warning` and look elsewhere when debugging.
+   `ProbeStatusHubLoggingTests` measures both states.
+
 The channel is also a normal CORS caller during negotiation, so the frontend origin must be in
 `Cors:AllowedOrigins`. Expect a reconnect about every 15 minutes: the API closes the connection when
 its access token expires (the token lifetime is fixed in `IdentityTokenIssuer`), and the client
