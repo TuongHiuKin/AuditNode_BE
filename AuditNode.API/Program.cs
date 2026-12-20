@@ -29,8 +29,49 @@ using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Logging;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// The hub reads its access token from the query string, because a WebSocket handshake cannot carry
+// an Authorization header. The hosting layer writes the request line - query string included - at
+// Information, so this rule caps that one category at Warning. It is registered after the
+// configuration binder and drops any rule for the same category, so a deployment cannot raise the
+// category back up and start writing tokens to disk.
+builder.Services.Configure<LoggerFilterOptions>(filterOptions =>
+{
+    const string hostRequestLine = "Microsoft.AspNetCore.Hosting.Diagnostics";
+
+    // A rule that names a provider is preferred over one that does not, before category length is
+    // compared, so the cap is written once without a provider and once for every provider a
+    // configured rule mentions.
+    var providerNames = filterOptions.Rules
+        .Select(rule => rule.ProviderName)
+        .Where(name => !string.IsNullOrWhiteSpace(name))
+        .Distinct(StringComparer.Ordinal)
+        .ToList();
+
+    for (var index = filterOptions.Rules.Count - 1; index >= 0; index--)
+    {
+        if (string.Equals(filterOptions.Rules[index].CategoryName, hostRequestLine, StringComparison.Ordinal))
+            filterOptions.Rules.RemoveAt(index);
+    }
+
+    filterOptions.Rules.Add(new LoggerFilterRule(
+        providerName: null,
+        categoryName: hostRequestLine,
+        logLevel: LogLevel.Warning,
+        filter: null));
+
+    foreach (var providerName in providerNames)
+    {
+        filterOptions.Rules.Add(new LoggerFilterRule(
+            providerName: providerName,
+            categoryName: hostRequestLine,
+            logLevel: LogLevel.Warning,
+            filter: null));
+    }
+});
 
 // Add services to the container
 builder.Services.AddHttpContextAccessor();
