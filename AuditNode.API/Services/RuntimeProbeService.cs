@@ -17,6 +17,13 @@ public sealed class RuntimeProbeService(
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var settings = options.Value;
+        if (!settings.RunProber)
+        {
+            logger.LogInformation(
+                "Runtime probing is off on this instance: RuntimeProbe:RunProber is false");
+            return;
+        }
+
         if (settings.AllowedRanges.Length == 0)
         {
             logger.LogInformation("Runtime probing is off: RuntimeProbe:AllowedRanges lists no range");

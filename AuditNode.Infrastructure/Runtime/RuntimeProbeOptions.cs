@@ -16,6 +16,13 @@ public sealed class RuntimeProbeOptions
     /// </summary>
     public string[] AllowedRanges { get; set; } = [];
 
+    /// <summary>
+    /// Whether this instance runs the prober. Every instance serves REST and the hub, but only
+    /// one may contact the targets: two probing instances check each port mapping twice per
+    /// interval. Defaults to true, so a single-instance deployment needs no setting.
+    /// </summary>
+    public bool RunProber { get; set; } = true;
+
     /// <summary>Seconds between two probe rounds for the same target.</summary>
     public int IntervalSeconds { get; set; } = 30;
 

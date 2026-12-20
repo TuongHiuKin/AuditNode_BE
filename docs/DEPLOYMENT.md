@@ -107,9 +107,14 @@ reconnects with a fresh token and reloads the REST snapshot.
 ## Scaling the API horizontally
 
 The hub keeps its connections in process memory and SignalR runs without a backplane, so a status
-change is pushed only to the connections held by the instance that recorded it. The probe service
-also runs on every instance, so two instances check the same targets twice per interval.
+change is pushed only to the connections held by the instance that recorded it.
 
-For now, run the live channel on a **single API instance**. Scaling out needs a SignalR backplane
-and one designated probing instance, neither of which is implemented yet; sticky sessions alone do
-not fix the missing cross-instance push.
+Run the prober on **one instance only**: set `RuntimeProbe:RunProber` to `false` on every other
+instance. The default is `true`, which is what a single-instance deployment needs and what keeps an
+existing deployment unchanged. Every instance still serves REST and the hub; only the instance with
+`RunProber=true` contacts the targets, so each port mapping is checked once per interval instead of
+once per instance.
+
+Browsers connected to an instance that does not probe see a status change after they reload the REST
+snapshot, not when it happens, because there is no cross-instance push. A SignalR backplane is not
+implemented; sticky sessions alone do not fix that.

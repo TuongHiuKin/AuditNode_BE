@@ -16,6 +16,7 @@ public sealed class RuntimeProbeOptionsTests
         var options = new RuntimeProbeOptions();
 
         options.AllowedRanges.Should().BeEmpty("probing stays off until an administrator lists ranges");
+        options.RunProber.Should().BeTrue("a single-instance deployment must not need the setting");
         options.IntervalSeconds.Should().Be(30);
         options.TimeoutSeconds.Should().Be(3);
         options.MaxParallel.Should().Be(20);
