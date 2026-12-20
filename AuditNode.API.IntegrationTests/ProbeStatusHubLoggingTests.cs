@@ -32,21 +32,31 @@ public sealed class ProbeStatusHubLoggingTests
     }
 
     /// <summary>
-    /// Shows where the token would appear: at Information the hosting layer writes the request
-    /// line, query string included. This is the state the shipped configuration avoids, and the
-    /// reason DEPLOYMENT.md tells operators to keep host logging at Warning.
+    /// The guard has to hold when an operator raises logging for troubleshooting: the filter in
+    /// Program.cs caps the hosting request-log category whatever configuration says, including a
+    /// rule written for that exact category.
     /// </summary>
     [Fact]
-    public async Task Raising_host_logging_to_information_writes_the_hub_token()
+    public async Task A_raised_log_level_still_writes_no_hub_token()
     {
-        await using var captured = await CapturedHost.StartAsync(aspNetCoreLevel: LogLevel.Information);
+        await using var captured = await CapturedHost.StartAsync(
+            aspNetCoreLevel: LogLevel.Information,
+            hostingDiagnosticsLevel: LogLevel.Information);
 
         var token = await captured.Factory.CreateTokenAsync($"log-user-{Guid.NewGuid():N}");
         await NegotiateAsync(captured.Factory, token);
 
-        captured.Logs.Messages.Should().Contain(
+        captured.Logs.Messages.Should().NotContain(
             message => message.Contains(token, StringComparison.Ordinal),
-            "this is the leak the documentation warns about; if it disappears the guard above proves less");
+            "no log level may put the hub token into the log");
+
+        // Proves the capture worked at Information: a rejected unauthenticated request is logged
+        // by the JWT handler at that level, with the path and without any query string.
+        using var client = captured.Factory.CreateHttpsClient();
+        await client.GetAsync("/api/v1/servers");
+        captured.Logs.Messages.Should().Contain(
+            message => message.Contains("Rejected /api/v1/servers", StringComparison.Ordinal),
+            "otherwise the absence of the token above would prove nothing");
     }
 
     private static async Task NegotiateAsync(AuditNodeWebApplicationFactory factory, string token)
@@ -71,9 +81,11 @@ public sealed class ProbeStatusHubLoggingTests
         public AuditNodeWebApplicationFactory Factory => _factory;
         public CollectingLoggerProvider Logs => _factory.Logs;
 
-        public static async Task<CapturedHost> StartAsync(LogLevel? aspNetCoreLevel)
+        public static async Task<CapturedHost> StartAsync(
+            LogLevel? aspNetCoreLevel,
+            LogLevel? hostingDiagnosticsLevel = null)
         {
-            var host = new CapturedHost(new CapturingFactory(aspNetCoreLevel));
+            var host = new CapturedHost(new CapturingFactory(aspNetCoreLevel, hostingDiagnosticsLevel));
             await host._factory.InitializeAsync();
             _ = host._factory.Server;
             return host;
@@ -92,9 +104,14 @@ public sealed class ProbeStatusHubLoggingTests
     private sealed class CapturingFactory : AuditNodeWebApplicationFactory
     {
         private readonly LogLevel? _aspNetCoreLevel;
+        private readonly LogLevel? _hostingDiagnosticsLevel;
 
-        public CapturingFactory(LogLevel? aspNetCoreLevel)
-            : base(TestDatabase.RequireConnectionString()) => _aspNetCoreLevel = aspNetCoreLevel;
+        public CapturingFactory(LogLevel? aspNetCoreLevel, LogLevel? hostingDiagnosticsLevel)
+            : base(TestDatabase.RequireConnectionString())
+        {
+            _aspNetCoreLevel = aspNetCoreLevel;
+            _hostingDiagnosticsLevel = hostingDiagnosticsLevel;
+        }
 
         public CollectingLoggerProvider Logs { get; } = new();
 
@@ -107,8 +124,11 @@ public sealed class ProbeStatusHubLoggingTests
                 builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
                     new Dictionary<string, string?>
                     {
-                        ["Logging:LogLevel:Microsoft.AspNetCore"] = _aspNetCoreLevel.Value.ToString()
-                    }));
+                        ["Logging:LogLevel:Microsoft.AspNetCore"] = _aspNetCoreLevel.Value.ToString(),
+                        ["Logging:LogLevel:Microsoft.AspNetCore.Hosting.Diagnostics"] =
+                            _hostingDiagnosticsLevel?.ToString() ?? string.Empty
+                    }.Where(entry => entry.Value is { Length: > 0 })
+                        .ToDictionary(entry => entry.Key, entry => entry.Value)));
             }
 
             builder.ConfigureLogging(logging => logging.AddProvider(Logs));

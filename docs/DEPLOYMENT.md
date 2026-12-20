@@ -120,11 +120,10 @@ break silently behind a proxy:
    to be counted. Any other proxy needs the same rule: keep query strings out of the log line for
    this location, or do not log it at all.
 
-   The API side already avoids the same problem: `appsettings.json` sets
-   `Logging:LogLevel:Microsoft.AspNetCore` to `Warning`, which keeps the hosting layer from
-   writing request lines. Raising that category to `Information` writes the full URL, token
-   included, so keep it at `Warning` and look elsewhere when debugging.
-   `ProbeStatusHubLoggingTests` measures both states.
+   The API never writes that request line, whatever the log level: a logging filter in
+   `Program.cs` caps the hosting request-log category at `Warning` after configuration is read, and
+   drops any rule configured for it, so raising host logging for troubleshooting cannot bring the
+   token back.
 
 The channel is also a normal CORS caller during negotiation, so the frontend origin must be in
 `Cors:AllowedOrigins`. Expect a reconnect about every 15 minutes: the API closes the connection when
