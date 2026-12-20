@@ -17,6 +17,7 @@ namespace AuditNode.API.IntegrationTests.Runtime;
 /// here, against a listener on this machine.
 /// </summary>
 [Trait("Category", "ApiIntegration")]
+[Collection("RuntimeProbe")]
 public sealed class RuntimeProbeServiceTests(RuntimeProbeFactory factory)
     : IClassFixture<RuntimeProbeFactory>
 {
@@ -104,5 +105,26 @@ public sealed class RuntimeProbeFactory() : AuditNodeWebApplicationFactory(TestD
         builder.UseSetting("RuntimeProbe:AllowedRanges:0", "127.0.0.1/32");
         builder.UseSetting("RuntimeProbe:IntervalSeconds", "1");
         builder.UseSetting("RuntimeProbe:TimeoutSeconds", "2");
+    }
+}
+
+/// <summary>
+/// The two hosts below share one database and one loopback target, so they must not run at
+/// the same time: a probing host would store the row the switched-off host asserts is absent.
+/// </summary>
+[CollectionDefinition("RuntimeProbe", DisableParallelization = true)]
+public sealed class RuntimeProbeCollection;
+
+/// <summary>The same host with RuntimeProbe:RunProber turned off, as a second instance would be.</summary>
+public sealed class RuntimeProbeOffFactory() : AuditNodeWebApplicationFactory(TestDatabase.RequireConnectionString())
+{
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        base.ConfigureWebHost(builder);
+
+        builder.UseSetting("RuntimeProbe:AllowedRanges:0", "127.0.0.1/32");
+        builder.UseSetting("RuntimeProbe:IntervalSeconds", "1");
+        builder.UseSetting("RuntimeProbe:TimeoutSeconds", "2");
+        builder.UseSetting("RuntimeProbe:RunProber", "false");
     }
 }
