@@ -16,7 +16,7 @@ This file is loaded by `../AGENTS.md` at the start of every prompt in AuditNode.
 - Use `delivery-workflow` only when the user explicitly requests end-to-end delivery or automation.
 - Use `project-onboarding` only when the user asks to create or revise project agent guidance.
 - Use `prompt-archiving` only when the user explicitly asks to save a prompt.
-- Use `tdd-contract` for new behavior, regression fixes, controllers, services, or non-trivial logic.
+- Use `tdd-red` (failing tests first), then `tdd-green` (smallest change to pass), for new behavior, regression fixes, controllers, services, or non-trivial logic.
 - Use `dotnet-clean-architecture` for layer boundaries, controllers, classes, or project references.
 - Use `dotnet-di-registration` when an injected dependency changes.
 - Use `efcore-postgresql` for entities, DbContext, views, migrations, or database structure.
