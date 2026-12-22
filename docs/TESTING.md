@@ -8,6 +8,12 @@ Fast tests:
 
 PostgreSQL and API integration tests require a disposable PostgreSQL instance through AUDITNODE_TEST_POSTGRES. CI provides PostgreSQL with a Docker service container and fails when the required TRX evidence or coverage files are missing.
 
+Contract tests carry `[Trait("Category", "Contract")]` and pin the serialized JSON of the responses the frontend reads. They also carry `ApiIntegration`, so the integration run executes them, and CI runs them a second time on their own:
+
+    dotnet test AuditNode.API.IntegrationTests/AuditNode.API.IntegrationTests.csproj --filter "Category=Contract"
+
+That second run writes `contract.trx` and goes through `scripts/Verify-Trx.ps1`, so a renamed, removed or retyped response field fails the job even when every C# consumer still compiles.
+
 Coverage uses coverage.runsettings and emits OpenCover XML. Coverage is diagnostic evidence, not a percentage target. Test recommendations must still be based on behavior and risk.
 
 ## Sonar configuration
