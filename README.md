@@ -47,7 +47,7 @@ dotnet test AuditNode.Tests/AuditNode.Tests.csproj --configuration Release --no-
 dotnet ef migrations has-pending-model-changes --project AuditNode.Infrastructure/AuditNode.Infrastructure.csproj --startup-project AuditNode.API/AuditNode.API.csproj --configuration Release --no-build
 ```
 
-The 17 PostgreSQL transaction, concurrency, constraint, and migration tests are marked `Category=PostgreSQL`. They require an explicitly configured disposable database via `AUDITNODE_TEST_POSTGRES`; CI migrates PostgreSQL 17, runs only that category, writes TRX, and calls `scripts/Verify-Trx.ps1` so a zero-test, skipped, not-executed, or failed relational run cannot pass.
+The PostgreSQL transaction, concurrency, constraint, and migration tests are marked `Category=PostgreSQL`. They require an explicitly configured disposable database via `AUDITNODE_TEST_POSTGRES`; CI migrates PostgreSQL 17, runs only that category, writes TRX, and calls `scripts/Verify-Trx.ps1` so a zero-test, skipped, not-executed, or failed relational run cannot pass.
 
 > Database warning: this repository does not assert that any migration has been applied to a production database. The Workspace-to-Global-Catalog cutover is destructive by design and requires the approved backup/reset procedure described in [docs/DATABASE.md](docs/DATABASE.md).
 
@@ -141,7 +141,7 @@ For detailed information, please refer to the following:
 
 ---
 
-## 🚀 Current Progress (September 2026)
+## 🚀 Current Progress (December 2026)
 
 - **Test Suite**: Fast and PostgreSQL suites are separately selected and reported; required PostgreSQL execution is checked from TRX rather than inferred from the test command's exit code.
 - **Identity Management**: Custom backend login/register/refresh/logout gateway backed by ASP.NET Core Identity, with self-signed JWTs and a secure refresh cookie.
@@ -149,14 +149,18 @@ For detailed information, please refer to the following:
 - **Backend Architecture**: Implemented **Clean Architecture** patterns for Server and Application management, decoupling API from data access.
 - **Universal Search**: Implemented unified results across servers and apps with hosting context.
 - **Data Integrity**: Tenant-composite uniqueness, explicit deployment identity, application labels, canonical topology state, and idempotent dependency synchronization.
+- **Runtime Probing**: A background prober checks each port mapping every `RuntimeProbe:IntervalSeconds`, and `RuntimeProbe:RunProber` keeps the probing on one instance only when several serve the API.
+- **Probe Status API**: `GET api/v1/probe-status` lists the current status, `GET api/v1/probe-status/{portMappingId}/history` the transitions kept for one port, and `PUT api/v1/probe-status/{portMappingId}/settings` the settings an owner or editor may change.
+- **Live Status Channel**: The SignalR hub at `/api/v1/probe-status/hub` pushes each status change and closes a connection whose session has ended.
+- **Migrations at Startup**: `--migrate-only` applies the migrations and exits, and without it the API refuses to start while the database schema is behind the code.
+- **Refresh-token Cleanup**: A background service deletes the refresh tokens that expired longer ago than `Identity:RefreshTokenCleanup:Retention`, every `Identity:RefreshTokenCleanup:Interval`.
 
 ## 🛠️ Next Steps
 
 - **Audit Logging**: Implement a comprehensive audit trail for infrastructure changes.
-- **Real-time Monitoring**: Integrate Prometheus/Grafana hooks for live server status updates.
-- **Reporting**: Exportable PDF/Excel reports for G1/G3 inventory compliance.
+- **Reporting**: Exportable PDF reports for G1/G3 inventory compliance (Excel/CSV export has shipped).
 
 ---
 
-**Last Updated:** September 6, 2026
+**Last Updated:** December 23, 2026
 **Maintainer:** Lead Architect & DevOps Team

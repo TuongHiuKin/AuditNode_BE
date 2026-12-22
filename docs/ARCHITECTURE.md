@@ -209,7 +209,7 @@ Regressible behavior is covered through focused tests using the existing xUnit s
 - **Assertions**: FluentAssertions (For human-readable test results).
 - **Validation Testing**: FluentValidation.TestHelper (For declarative DTO validation checks).
 - **Fast Data Tests**: EF Core `InMemoryDatabase` supports quick service/repository feedback where relational semantics are not the subject.
-- **PostgreSQL Integration**: Nine tests carry `Category=PostgreSQL` and run against a migrated disposable PostgreSQL 17 database in CI.
+- **PostgreSQL Integration**: Every test in `AuditNode.Database.IntegrationTests` carries `Category=PostgreSQL` and runs against a migrated disposable PostgreSQL 17 database in CI.
 
 ### Testing Layers
 - **API Controllers**: Mock-based verification of HTTP responses, DTO mapping, and error handling.
