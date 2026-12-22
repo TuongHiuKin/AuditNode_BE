@@ -63,13 +63,15 @@ Direct grants accept only Viewer or Editor permissions. Token-backed grants are 
 
 | Method | Route | Notes |
 |---|---|---|
-| GET | `/api/v1/external-services` | Owner-scoped list; optional `search` and `kind` filters |
+| GET | `/api/v1/external-services` | Owner-scoped list; optional `search` and `kind` filters, combined with AND |
 | GET | `/api/v1/external-services/{id}` | Single service or 404 |
 | POST | `/api/v1/external-services` | Creates a third-party destination; name unique per owner; returns 201 |
 | PUT | `/api/v1/external-services/{id}` | Updates metadata; returns 204 |
 | DELETE | `/api/v1/external-services/{id}` | Permanent delete; cascades that service's dependencies; returns 204 |
 
 An external service records a destination that lives outside this deployment: `Name`, `Kind`, `Endpoint`, `Provider`, `Protocol`, `Port`, `Environment`, and `Notes`. Names are unique per owner catalog, so two teams may both register "Stripe" as separate rows without seeing each other's entry. `Port`, when present, must be 1–65535.
+
+The list filters both stay inside the caller's catalog and combine with AND. `search` matches anywhere in `Name`, `Kind` or `Provider`. `kind` matches the whole stored kind after trimming both sides and ignoring case, so `saas` selects `SaaS` while `API` does not select `REST API`; `%` and `_` in it are ordinary characters, not wildcards. A missing, empty or whitespace-only value means no filter.
 
 ### Topology and dependencies
 

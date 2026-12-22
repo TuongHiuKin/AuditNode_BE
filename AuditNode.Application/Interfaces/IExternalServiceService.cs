@@ -9,7 +9,8 @@ namespace AuditNode.Application.Interfaces;
 /// </summary>
 public interface IExternalServiceService
 {
-    Task<IReadOnlyList<ExternalServiceDto>> ListAsync(string? search, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<ExternalServiceDto>> ListAsync(
+        string? search, string? kind = null, CancellationToken cancellationToken = default);
     Task<ExternalServiceDto?> GetAsync(Guid id, CancellationToken cancellationToken = default);
 
     /// <summary>Returns <c>null</c> when the owner already recorded a service with this name.</summary>

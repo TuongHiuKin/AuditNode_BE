@@ -18,10 +18,18 @@ public sealed class ExternalServiceService(
     TimeProvider timeProvider) : IExternalServiceService
 {
     public async Task<IReadOnlyList<ExternalServiceDto>> ListAsync(
-        string? search, CancellationToken cancellationToken = default)
+        string? search, string? kind = null, CancellationToken cancellationToken = default)
     {
         var ownerId = OwnerId();
         var query = context.ExternalServices.AsNoTracking().Where(service => service.OwnerUserId == ownerId);
+
+        // Whole-kind match after trimming and lower-casing both sides. Equality keeps `%`
+        // and `_` ordinary characters, which a LIKE pattern would treat as wildcards.
+        if (!string.IsNullOrWhiteSpace(kind))
+        {
+            var wanted = kind.Trim().ToLower();
+            query = query.Where(service => service.Kind.ToLower() == wanted);
+        }
 
         if (!string.IsNullOrWhiteSpace(search))
         {
