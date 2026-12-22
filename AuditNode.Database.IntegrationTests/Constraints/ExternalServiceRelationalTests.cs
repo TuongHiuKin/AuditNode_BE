@@ -41,6 +41,40 @@ public sealed class ExternalServiceRelationalTests(PostgreSqlDatabaseFixture dat
     }
 
     [Fact]
+    public async Task Kind_and_search_combine_on_the_database()
+    {
+        await using var context = PostgreSqlTestEnvironment.CreateContext(database.ConnectionString);
+        await CleanupAsync(context);
+        var service = Service(context, Owner);
+        await service.CreateAsync(new CreateExternalServiceDto
+        {
+            Name = "Stripe payments", Kind = "SaaS", Environment = "Production", Provider = "Stripe, Inc.",
+        });
+        await service.CreateAsync(new CreateExternalServiceDto
+        {
+            Name = "Stripe legacy", Kind = "SMTP", Environment = "Production", Provider = "Stripe, Inc.",
+        });
+        await service.CreateAsync(new CreateExternalServiceDto
+        {
+            Name = "Mail relay", Kind = "SaaS", Environment = "Production", Provider = "Internal",
+        });
+
+        // Kind alone, matched case-insensitively through the database.
+        (await service.ListAsync(null, "saas")).Select(item => item.Name)
+            .Should().BeEquivalentTo("Stripe payments", "Mail relay");
+        (await service.ListAsync(null, "  SaAs  ")).Select(item => item.Name)
+            .Should().BeEquivalentTo("Stripe payments", "Mail relay");
+
+        // Search matches both Stripe rows; the kind filter narrows them to one.
+        (await service.ListAsync("STRIPE", "saas")).Should().ContainSingle()
+            .Which.Name.Should().Be("Stripe payments");
+        (await service.ListAsync("stripe", null)).Should().HaveCount(2);
+
+        // A kind filter alone still ignores the other owner's row.
+        (await Service(context, OtherOwner).ListAsync(null, "saas")).Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task The_same_name_is_allowed_for_different_owners_but_not_within_one()
     {
         await using var context = PostgreSqlTestEnvironment.CreateContext(database.ConnectionString);

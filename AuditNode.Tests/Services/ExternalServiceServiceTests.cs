@@ -89,6 +89,94 @@ public sealed class ExternalServiceServiceTests
     }
 
     [Fact]
+    public async Task Listing_by_kind_returns_only_rows_whose_whole_kind_matches()
+    {
+        using var context = CreateContext();
+        var service = new ExternalServiceService(context, CurrentUser(Owner), TimeProvider.System);
+        await SeedKindsAsync(service);
+
+        var listed = await service.ListAsync(null, "SaaS");
+        var notASuffix = await service.ListAsync(null, "API");
+
+        listed.Select(item => item.Name).Should().Equal("Stripe payments");
+        // "REST API" is a different kind, so a filter on "API" matches nothing.
+        notASuffix.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Kind_filter_ignores_case_and_surrounding_whitespace()
+    {
+        using var context = CreateContext();
+        var service = new ExternalServiceService(context, CurrentUser(Owner), TimeProvider.System);
+        await SeedKindsAsync(service);
+
+        var lowered = await service.ListAsync(null, "saas");
+        var padded = await service.ListAsync(null, "  sAaS  ");
+        var multiWord = await service.ListAsync(null, "  rest api  ");
+
+        lowered.Select(item => item.Name).Should().Equal("Stripe payments");
+        padded.Select(item => item.Name).Should().Equal("Stripe payments");
+        multiWord.Select(item => item.Name).Should().Equal("Partner sync");
+    }
+
+    [Fact]
+    public async Task Kind_filter_returns_nothing_when_no_row_matches()
+    {
+        using var context = CreateContext();
+        var service = new ExternalServiceService(context, CurrentUser(Owner), TimeProvider.System);
+        await SeedKindsAsync(service);
+
+        var listed = await service.ListAsync(null, "Queue");
+
+        listed.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Kind_filter_treats_percent_and_underscore_as_plain_characters()
+    {
+        using var context = CreateContext();
+        var service = new ExternalServiceService(context, CurrentUser(Owner), TimeProvider.System);
+        await SeedKindsAsync(service);
+
+        var underscore = await service.ListAsync(null, "S_S");
+        var percent = await service.ListAsync(null, "S%S");
+
+        // Both characters are part of the kind, not wildcards.
+        underscore.Select(item => item.Kind).Should().Equal("S_S");
+        percent.Select(item => item.Kind).Should().Equal("S%S");
+    }
+
+    [Fact]
+    public async Task Kind_filter_that_is_blank_does_not_filter_the_list()
+    {
+        using var context = CreateContext();
+        var service = new ExternalServiceService(context, CurrentUser(Owner), TimeProvider.System);
+        await SeedKindsAsync(service);
+
+        var nullKind = await service.ListAsync(null, null);
+        var emptyKind = await service.ListAsync(null, "");
+        var whitespaceKind = await service.ListAsync(null, "   ");
+
+        nullKind.Should().HaveCount(5);
+        emptyKind.Should().HaveCount(5);
+        whitespaceKind.Should().HaveCount(5);
+    }
+
+    [Fact]
+    public async Task Kind_filter_stays_inside_the_callers_catalog()
+    {
+        using var context = CreateContext();
+        await SeedKindsAsync(new ExternalServiceService(context, CurrentUser(Owner), TimeProvider.System));
+        await new ExternalServiceService(context, CurrentUser(OtherOwner), TimeProvider.System)
+            .CreateAsync(new CreateExternalServiceDto { Name = "Theirs", Kind = "SaaS", Environment = "Production" });
+
+        var listed = await new ExternalServiceService(context, CurrentUser(Owner), TimeProvider.System)
+            .ListAsync(null, "saas");
+
+        listed.Should().ContainSingle().Which.Name.Should().Be("Stripe payments");
+    }
+
+    [Fact]
     public async Task Reading_another_owners_service_returns_null()
     {
         using var context = CreateContext();
@@ -196,6 +284,28 @@ public sealed class ExternalServiceServiceTests
         var act = () => service.ListAsync(null);
 
         await act.Should().ThrowAsync<UnauthorizedAccessException>();
+    }
+
+    /// <summary>
+    /// Five owner rows whose kinds differ in casing, word count and the two
+    /// characters a SQL pattern would read as wildcards.
+    /// </summary>
+    private static async Task SeedKindsAsync(IExternalServiceService service)
+    {
+        foreach (var (name, kind) in new[]
+                 {
+                     ("Stripe payments", "SaaS"),
+                     ("Legacy relay", "SMTP"),
+                     ("Partner sync", "REST API"),
+                     ("Odd marker", "S_S"),
+                     ("Dash marker", "S%S"),
+                 })
+        {
+            await service.CreateAsync(new CreateExternalServiceDto
+            {
+                Name = name, Kind = kind, Environment = "Production",
+            });
+        }
     }
 
     private static AuditDbContext CreateContext()

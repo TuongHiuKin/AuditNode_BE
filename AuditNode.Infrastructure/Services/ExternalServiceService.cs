@@ -18,7 +18,7 @@ public sealed class ExternalServiceService(
     TimeProvider timeProvider) : IExternalServiceService
 {
     public async Task<IReadOnlyList<ExternalServiceDto>> ListAsync(
-        string? search, CancellationToken cancellationToken = default)
+        string? search, string? kind = null, CancellationToken cancellationToken = default)
     {
         var ownerId = OwnerId();
         var query = context.ExternalServices.AsNoTracking().Where(service => service.OwnerUserId == ownerId);

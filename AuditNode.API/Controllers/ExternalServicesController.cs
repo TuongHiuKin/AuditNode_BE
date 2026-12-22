@@ -17,7 +17,7 @@ public sealed class ExternalServicesController(IExternalServiceService services)
     [HttpGet]
     public async Task<ActionResult<IReadOnlyList<ExternalServiceDto>>> List(
         [FromQuery] string? search, CancellationToken cancellationToken)
-        => Ok(await services.ListAsync(search, cancellationToken));
+        => Ok(await services.ListAsync(search, cancellationToken: cancellationToken));
 
     [HttpGet("{id:guid}")]
     public async Task<ActionResult<ExternalServiceDto>> Get(Guid id, CancellationToken cancellationToken)
