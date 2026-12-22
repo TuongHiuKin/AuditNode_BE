@@ -1,11 +1,45 @@
 @AuditNode.API_HostAddress = http://localhost:5154
 
-GET {{AuditNode.API_HostAddress}}/weatherforecast/
+@username = your-username
+@password = your-password
+@accessToken = paste-the-accessToken-from-the-login-response
+
+GET {{AuditNode.API_HostAddress}}/health/live
 Accept: application/json
 
 ###
 
-GET {{AuditNode.API_HostAddress}}/api/datacenters
+GET {{AuditNode.API_HostAddress}}/health/ready
 Accept: application/json
+
+###
+
+# Fill @username and @password above, send this request, then copy "accessToken"
+# from the response into @accessToken.
+POST {{AuditNode.API_HostAddress}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "username": "{{username}}",
+  "password": "{{password}}"
+}
+
+###
+
+GET {{AuditNode.API_HostAddress}}/api/v1/servers
+Accept: application/json
+Authorization: Bearer {{accessToken}}
+
+###
+
+GET {{AuditNode.API_HostAddress}}/api/v1/datacenters
+Accept: application/json
+Authorization: Bearer {{accessToken}}
+
+###
+
+GET {{AuditNode.API_HostAddress}}/api/v1/probe-status
+Accept: application/json
+Authorization: Bearer {{accessToken}}
 
 ###
