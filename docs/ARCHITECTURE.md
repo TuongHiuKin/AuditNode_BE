@@ -226,3 +226,5 @@ Regressible behavior is covered through focused tests using the existing xUnit s
 4. Run `Category=PostgreSQL`, emit TRX, and verify that total/executed are greater than zero, every selected test passed, and no test was skipped or not executed.
 5. Check for pending EF Core model changes.
 6. Publish test/build artifacts. The main-branch image job depends on all verification gates.
+
+The `api-integration` job builds `AuditNode.API.IntegrationTests` once, then runs two gated suites against the same disposable PostgreSQL service: `Category=ApiIntegration` for the full HTTP pipeline and `Category=Contract` for the pinned JSON shapes of the responses a client reads. Each suite writes its own TRX (`api-integration.trx`, `contract.trx`) and is checked by `scripts/Verify-Trx.ps1`, so a zero-test, skipped or failing contract run fails the job.

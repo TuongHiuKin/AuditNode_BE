@@ -169,6 +169,19 @@ jobs:
         shell: pwsh
         run: ./scripts/Verify-Trx.ps1 -Path TestResults/api-integration/api-integration.trx
 
+      - name: Run contract tests
+        run: >-
+          dotnet test AuditNode.API.IntegrationTests/AuditNode.API.IntegrationTests.csproj
+          --configuration Release
+          --no-build
+          --filter "Category=Contract"
+          --logger "trx;LogFileName=contract.trx"
+          --results-directory TestResults/api-integration
+
+      - name: Verify contract test execution
+        shell: pwsh
+        run: ./scripts/Verify-Trx.ps1 -Path TestResults/api-integration/contract.trx
+
       - name: Verify API coverage artifact
         shell: bash
         run: test "$(find TestResults/api-integration -mindepth 2 -maxdepth 2 -name coverage.opencover.xml -type f | wc -l)" -ge 1
