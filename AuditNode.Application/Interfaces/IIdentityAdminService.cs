@@ -1,7 +1,8 @@
 namespace AuditNode.Application.Interfaces;
 
 public sealed record IdentityAdminUserDto(string Id, string Username, string? Email, bool Enabled, bool IsSystemAdmin = false);
-public sealed record CreateIdentityAdminUserDto(string Username, string Email, string Password);
+public sealed record CreateIdentityAdminUserDto(string Username, string Email, string Password, bool SystemAdmin = false);
+public sealed record UpdateIdentityAdminUserDto(string Username, string Email);
 public interface IIdentityAdminService
 {
     Task<IReadOnlyList<IdentityAdminUserDto>> ListUsersAsync(string? search, int first, int max, CancellationToken cancellationToken = default);
@@ -18,7 +19,21 @@ public interface IIdentityAdminService
     Task<IReadOnlyList<IdentityAdminUserDto>> FindUsersByExactIdentityAsync(
         string identifier, CancellationToken cancellationToken = default);
     Task SetEnabledAsync(string userId, bool enabled, CancellationToken cancellationToken = default);
-    Task CreateUserAsync(CreateIdentityAdminUserDto request, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Creates an account and, when the request asks for it, grants the SystemAdmin role. The
+    /// two happen together or not at all: a failed role grant removes the account it was for.
+    /// Returns the identifier of the new account.
+    /// </summary>
+    Task<string> CreateUserAsync(CreateIdentityAdminUserDto request, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Changes the username and the email address of an account without ending its session: the
+    /// fields are assigned and saved in one update, so the security stamp and the refresh tokens
+    /// are untouched. Throws <see cref="IdentityAuthenticationException"/> for an unknown id.
+    /// </summary>
+    Task UpdateUserAsync(string userId, UpdateIdentityAdminUserDto request, CancellationToken cancellationToken = default);
+
     Task SetSystemAdminAsync(string userId, bool enabled, CancellationToken cancellationToken = default);
 
     /// <summary>

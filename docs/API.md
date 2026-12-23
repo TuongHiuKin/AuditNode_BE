@@ -117,7 +117,8 @@ Every transition is pushed to the permitted connections as `probeStatusChanged` 
 | Method | Route | Access | Notes |
 |---|---|---|---|
 | GET | `/api/v1/admin/users` | SystemAdmin | Paged user list with `search` |
-| POST | `/api/v1/admin/users` | SystemAdmin | Creates a managed identity; returns 201 |
+| POST | `/api/v1/admin/users` | SystemAdmin | Creates a managed identity; optional `systemAdmin` (default false) grants the `SystemAdmin` role in the same operation; returns 201 |
+| PUT | `/api/v1/admin/users/{id}` | SystemAdmin | Changes `username` and `email` (both required): 400 per field, 404 for an unknown id, 409 when either is taken, 204 on success; the account keeps its session |
 | PUT | `/api/v1/admin/users/{id}/status` | SystemAdmin | Locks or activates an account |
 | PUT | `/api/v1/admin/users/{id}/roles` | SystemAdmin | Grants or revokes `SystemAdmin` |
 | DELETE | `/api/v1/admin/users/{id}` | SystemAdmin | Deletes the identity; **refused with 409 while the account still owns catalog rows** |
@@ -134,6 +135,27 @@ The catalog route declares **only `[HttpGet]`**. There is no write verb on it, a
 This is a deliberate policy, not an unfinished feature. Catalog rows carry `owner_user_id` with no foreign key to the identity table, so a cascade delete would either silently destroy infrastructure records nobody asked to lose, or leave rows pointing at an account that no longer exists. An alternative — reassigning every owned row to the acting administrator — shifts real ownership as a side effect of a cleanup action, which is its own kind of surprise. Refusing keeps the decision with the person who has the context, and dropping the ownership scope would be a schema change with its own migration, not a convenience flag.
 
 A companion rule protects the system from locking itself out: the last enabled `SystemAdmin` cannot be deleted or demoted, and the emergency bootstrap account cannot be modified through AuditNode at all.
+
+#### User administration rules
+
+The rules are enforced on the server, whatever a client shows:
+
+1. An administrator cannot lock, demote or delete the own account; the service refuses the change inside the administrator mutation lock, so it holds for any caller of the service and not only for the HTTP route. Unlocking an account and granting the role are not affected.
+2. Administrators can lock, demote and delete each other, but one enabled administrator always remains. The check runs under the same lock, so two administrators acting on each other at the same time leave exactly one of them refused.
+3. A new account is created with a role: `POST /api/v1/admin/users` takes an optional `systemAdmin` (default false, so existing clients keep creating normal users). The account and the role are created together or not at all; a failed role grant removes the account.
+4. `PUT /api/v1/admin/users/{id}` edits `username` and `email`, both required. Validation and answers match create: 400 naming the field, 409 when the name or the address is taken, 404 for an unknown id, 204 on success. Nothing is stored when one of the two is refused. The account keeps its session: the security stamp is not rotated, so the refresh token stays valid and the next access token carries the new name and address. Editing the own account is allowed; no password changes through this route.
+
+Every 409 from this controller carries a stable `code` beside the `error` sentence:
+
+| `code` | Meaning |
+|---|---|
+| `self_action` | The acting administrator is the account being locked, demoted or deleted |
+| `last_admin` | The change would leave no enabled administrator |
+| `owns_catalog` | The account still owns catalog rows and cannot be deleted |
+| `identity_exists` | The username or email address is already taken |
+| `protected` | The emergency bootstrap account cannot be modified through AuditNode |
+
+Edits and creates record the same audit scope as the other mutations (`ActorUserId`, `TargetUserId`, `Action`, `CorrelationId`); no log line carries a password or an email address.
 
 ### Inventory import, export, and errors
 

@@ -11,9 +11,36 @@ public sealed class IdentityAuthenticationException : Exception
     public IdentityAuthenticationException() : base("Authentication failed.") { }
 }
 
+/// <summary>
+/// Why a change to an identity was refused. A refusal reports its reason as a stable code next to
+/// the sentence, so a client can tell the cases apart without reading the text.
+/// </summary>
+public enum IdentityConflictReason
+{
+    IdentityExists = 0,
+    SelfAction = 1,
+    LastAdmin = 2,
+    OwnsCatalog = 3,
+}
+
 public sealed class IdentityConflictException : Exception
 {
-    public IdentityConflictException() : base("The identity already exists.") { }
+    public IdentityConflictException() : this(IdentityConflictReason.IdentityExists) { }
+
+    public IdentityConflictException(IdentityConflictReason reason) : base(MessageFor(reason))
+    {
+        Reason = reason;
+    }
+
+    public IdentityConflictReason Reason { get; }
+
+    private static string MessageFor(IdentityConflictReason reason) => reason switch
+    {
+        IdentityConflictReason.SelfAction => "An administrator cannot lock, demote or delete the own account.",
+        IdentityConflictReason.LastAdmin => "The last enabled SystemAdmin cannot be changed.",
+        IdentityConflictReason.OwnsCatalog => "The identity still owns catalog data.",
+        _ => "The identity already exists.",
+    };
 }
 
 public sealed class IdentityConfigurationException : Exception
@@ -72,6 +99,9 @@ public sealed class IdentityMutationLockUnavailableException : Exception
 public sealed class IdentityInvariantViolationException : Exception
 {
     public IdentityInvariantViolationException() : base("The enabled SystemAdmin invariant could not be verified.") { }
+
+    public IdentityInvariantViolationException(Exception innerException)
+        : base("The enabled SystemAdmin invariant could not be verified.", innerException) { }
 }
 
 public sealed class IdentityProtectedException : Exception
