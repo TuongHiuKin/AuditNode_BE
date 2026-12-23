@@ -70,6 +70,7 @@ public sealed class AuthController : ControllerBase
     [AllowAnonymous]
     [EnableRateLimiting("auth")]
     [HttpPost("register")]
+    [ProducesResponseType(StatusCodes.Status201Created)]
     public async Task<IActionResult> Register(
         [FromBody] RegisterRequestDto request,
         CancellationToken cancellationToken)
