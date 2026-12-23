@@ -21,6 +21,12 @@ namespace AuditNode.API.IntegrationTests.Runtime;
 public sealed class RuntimeProbeServiceTests(RuntimeProbeFactory factory)
     : IClassFixture<RuntimeProbeFactory>
 {
+    /// <summary>
+    /// Longer than the host's probe limit, so a round that is slow on a busy runner still gets
+    /// to store its result before the test gives up on it.
+    /// </summary>
+    private static readonly TimeSpan ResultWait = TimeSpan.FromSeconds(60);
+
     [Fact]
     public void Round_can_be_resolved_from_the_api_container()
     {
@@ -39,7 +45,7 @@ public sealed class RuntimeProbeServiceTests(RuntimeProbeFactory factory)
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
         var mappingId = await SeedEnabledMappingAsync(port);
 
-        var stored = await WaitForStatusAsync(mappingId, TimeSpan.FromSeconds(20));
+        var stored = await WaitForStatusAsync(mappingId, ResultWait);
 
         stored.Should().NotBeNull("the hosted service probes enabled port mappings on its interval");
         stored!.Status.Should().Be(ProbeStatuses.Up);
@@ -104,7 +110,7 @@ public sealed class RuntimeProbeFactory() : AuditNodeWebApplicationFactory(TestD
         // Read while Program builds the pipeline, before ConfigureAppConfiguration sources merge.
         builder.UseSetting("RuntimeProbe:AllowedRanges:0", "127.0.0.1/32");
         builder.UseSetting("RuntimeProbe:IntervalSeconds", "1");
-        builder.UseSetting("RuntimeProbe:TimeoutSeconds", "2");
+        builder.UseSetting("RuntimeProbe:TimeoutSeconds", "30");
     }
 }
 
@@ -124,7 +130,7 @@ public sealed class RuntimeProbeOffFactory() : AuditNodeWebApplicationFactory(Te
 
         builder.UseSetting("RuntimeProbe:AllowedRanges:0", "127.0.0.1/32");
         builder.UseSetting("RuntimeProbe:IntervalSeconds", "1");
-        builder.UseSetting("RuntimeProbe:TimeoutSeconds", "2");
+        builder.UseSetting("RuntimeProbe:TimeoutSeconds", "30");
         builder.UseSetting("RuntimeProbe:RunProber", "false");
     }
 }

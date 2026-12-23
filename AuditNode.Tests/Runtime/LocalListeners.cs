@@ -12,6 +12,7 @@ internal sealed class LocalListener : IAsyncDisposable
 {
     private readonly TcpListener _listener;
     private readonly CancellationTokenSource _stop = new();
+    private readonly SemaphoreSlim _arrivals = new(0);
     private readonly List<TcpClient> _clients = [];
     private readonly Func<TcpClient, CancellationToken, Task> _onAccept;
     private readonly Task _acceptLoop;
@@ -37,6 +38,24 @@ internal sealed class LocalListener : IAsyncDisposable
 
     /// <summary>Most connections this socket held at the same time.</summary>
     public int MaxConcurrent => Volatile.Read(ref _maxConcurrent);
+
+    /// <summary>
+    /// Waits until the accept loop has recorded <paramref name="count"/> connections, or the
+    /// bound elapses. The loop raises the counter on its own thread, so a client that already
+    /// saw the connection complete can read the counter before it is updated.
+    /// </summary>
+    public async Task<bool> WaitForAcceptedAsync(int count, TimeSpan bound)
+    {
+        var deadline = DateTime.UtcNow + bound;
+        while (Accepted < count)
+        {
+            var remaining = deadline - DateTime.UtcNow;
+            if (remaining <= TimeSpan.Zero) return false;
+            if (!await _arrivals.WaitAsync(remaining)) return false;
+        }
+
+        return true;
+    }
 
     /// <summary>Accepts a connection and closes it again, which is what a TCP probe needs.</summary>
     public static LocalListener Closing() =>
@@ -108,6 +127,7 @@ internal sealed class LocalListener : IAsyncDisposable
         }
 
         _stop.Dispose();
+        _arrivals.Dispose();
     }
 
     private static async Task AnswerAsync(
@@ -139,6 +159,7 @@ internal sealed class LocalListener : IAsyncDisposable
             }
 
             Interlocked.Increment(ref _accepted);
+            _arrivals.Release();
             lock (_clients) _clients.Add(client);
             _ = HandleAsync(client, _stop.Token);
         }
