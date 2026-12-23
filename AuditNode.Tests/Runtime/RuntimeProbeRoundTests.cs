@@ -21,6 +21,13 @@ public sealed class RuntimeProbeRoundTests
 {
     private static readonly DateTimeOffset Start = DateTimeOffset.Parse("2026-12-12T07:00:00Z");
 
+    /// <summary>
+    /// How long a round waits for a probe, and a test waits for the listener's accept loop to
+    /// record a connection. No test in this class measures the timeout: a busy runner has to be
+    /// able to be slow without turning a listening port into <see cref="ProbeStatuses.Down"/>.
+    /// </summary>
+    private static readonly TimeSpan ProbeLimit = TimeSpan.FromSeconds(30);
+
     [Fact]
     public async Task Enabled_port_inside_the_allowed_ranges_is_probed_and_stored()
     {
@@ -32,6 +39,8 @@ public sealed class RuntimeProbeRoundTests
         var probed = await Round(context, clock, Allowed("127.0.0.1")).RunOnceAsync();
 
         probed.Should().Be(1);
+        (await listener.WaitForAcceptedAsync(1, ProbeLimit)).Should().BeTrue(
+            "the probe reached the listening port, and the accept loop records it on its own thread");
         listener.Accepted.Should().Be(1);
         var result = await context.ProbeResults.SingleAsync();
         result.PortMappingId.Should().Be(mappingId);
@@ -221,7 +230,7 @@ public sealed class RuntimeProbeRoundTests
     }
 
     private static RuntimeProbeOptions Allowed(params string[] ranges) =>
-        new() { AllowedRanges = ranges, TimeoutSeconds = 2, HistoryHours = 24, MaxParallel = 4 };
+        new() { AllowedRanges = ranges, TimeoutSeconds = (int)ProbeLimit.TotalSeconds, HistoryHours = 24, MaxParallel = 4 };
 
     private static RuntimeProbeRound Round(
         AuditDbContext context, TestClock clock, RuntimeProbeOptions options, RecordingPublisher? publisher = null) =>
