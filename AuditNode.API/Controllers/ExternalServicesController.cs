@@ -27,6 +27,9 @@ public sealed class ExternalServicesController(IExternalServiceService services)
     }
 
     [HttpPost]
+    [ProducesResponseType(typeof(ExternalServiceDto), StatusCodes.Status201Created)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
     public async Task<IActionResult> Create(
         [FromBody] CreateExternalServiceDto request, CancellationToken cancellationToken)
     {
