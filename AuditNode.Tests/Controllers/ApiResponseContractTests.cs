@@ -32,6 +32,10 @@ public sealed class ApiResponseContractTests
     [Theory]
     [InlineData(nameof(LabelGrantsController), nameof(LabelGrantsController.Create), typeof(LabelGrantDto))]
     [InlineData(nameof(ShareLinksController), nameof(ShareLinksController.Create), typeof(CreateShareLinkResponseDto))]
+    [InlineData(nameof(ExternalServicesController), nameof(ExternalServicesController.Create), typeof(ExternalServiceDto))]
+    [InlineData(nameof(ApplicationsController), nameof(ApplicationsController.PostApplication), typeof(ApplicationResponseDto))]
+    [InlineData(nameof(ServersController), nameof(ServersController.CreateServer), typeof(ServerResponseDto))]
+    [InlineData(nameof(AdminGrantsController), nameof(AdminGrantsController.Create), typeof(LabelGrantDto))]
     public void ApiExplorer_describes_create_as_typed_201_without_an_inferred_200(
         string controller,
         string action,
@@ -43,6 +47,49 @@ public sealed class ApiResponseContractTests
             response.StatusCode == StatusCodes.Status201Created &&
             response.ResponseType == responseType);
         responses.Should().NotContain(response => response.StatusCode == StatusCodes.Status200OK);
+    }
+
+    [Theory]
+    [InlineData(nameof(AdminUsersController), nameof(AdminUsersController.Create))]
+    [InlineData(nameof(AuthController), nameof(AuthController.Register))]
+    public void ApiExplorer_describes_bodyless_create_as_201_without_a_response_type(
+        string controller,
+        string action)
+    {
+        var responses = Describe(controller, action);
+
+        responses.Should().ContainSingle(response =>
+            response.StatusCode == StatusCodes.Status201Created &&
+            response.ResponseType == typeof(void));
+        responses.Should().NotContain(response => response.StatusCode == StatusCodes.Status200OK);
+    }
+
+    [Theory]
+    [InlineData(nameof(ExternalServicesController), nameof(ExternalServicesController.Create), StatusCodes.Status400BadRequest, typeof(ProblemDetails))]
+    [InlineData(nameof(ExternalServicesController), nameof(ExternalServicesController.Create), StatusCodes.Status409Conflict, typeof(ProblemDetails))]
+    [InlineData(nameof(ApplicationsController), nameof(ApplicationsController.PostApplication), StatusCodes.Status400BadRequest, typeof(ProblemDetails))]
+    [InlineData(nameof(ApplicationsController), nameof(ApplicationsController.PostApplication), StatusCodes.Status403Forbidden, typeof(void))]
+    [InlineData(nameof(ApplicationsController), nameof(ApplicationsController.PostApplication), StatusCodes.Status409Conflict, typeof(ProblemDetails))]
+    [InlineData(nameof(ApplicationsController), nameof(ApplicationsController.PostApplication), StatusCodes.Status500InternalServerError, typeof(ProblemDetails))]
+    [InlineData(nameof(ServersController), nameof(ServersController.CreateServer), StatusCodes.Status400BadRequest, typeof(ProblemDetails))]
+    [InlineData(nameof(ServersController), nameof(ServersController.CreateServer), StatusCodes.Status403Forbidden, typeof(void))]
+    [InlineData(nameof(ServersController), nameof(ServersController.CreateServer), StatusCodes.Status409Conflict, typeof(ProblemDetails))]
+    [InlineData(nameof(ServersController), nameof(ServersController.CreateServer), StatusCodes.Status500InternalServerError, typeof(ProblemDetails))]
+    [InlineData(nameof(AdminGrantsController), nameof(AdminGrantsController.Create), StatusCodes.Status400BadRequest, typeof(ProblemDetails))]
+    [InlineData(nameof(AdminGrantsController), nameof(AdminGrantsController.Create), StatusCodes.Status404NotFound, typeof(ProblemDetails))]
+    [InlineData(nameof(AdminGrantsController), nameof(AdminGrantsController.Create), StatusCodes.Status409Conflict, typeof(ProblemDetails))]
+    [InlineData(nameof(AdminGrantsController), nameof(AdminGrantsController.Create), StatusCodes.Status500InternalServerError, typeof(ProblemDetails))]
+    public void ApiExplorer_describes_create_error_statuses_with_the_body_type_the_action_returns(
+        string controller,
+        string action,
+        int statusCode,
+        Type responseType)
+    {
+        var responses = Describe(controller, action);
+
+        responses.Should().ContainSingle(response =>
+            response.StatusCode == statusCode &&
+            response.ResponseType == responseType);
     }
 
     [Fact]
