@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using AuditNode.API.IntegrationTests.Fixtures;
 using AuditNode.Application.DTOs;
 using AuditNode.Application.Interfaces;
@@ -5,6 +6,7 @@ using AuditNode.Infrastructure.Data;
 using AuditNode.Infrastructure.Identity;
 using AuditNode.Infrastructure.Services;
 using FluentAssertions;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -108,7 +110,7 @@ public sealed class IdentityAuthServiceTests(AuditNodeWebApplicationFactory fact
         var tokens = await auth.LoginAsync(new LoginRequestDto { Username = username, Password = Password });
         var user = await UserManager(scope.ServiceProvider).FindByNameAsync(username);
 
-        await auth.SetEnabledAsync(user!.Id, enabled: false);
+        using (ActAs(scope.ServiceProvider)) await auth.SetEnabledAsync(user!.Id, enabled: false);
 
         var login = () => auth.LoginAsync(new LoginRequestDto { Username = username, Password = Password });
         await login.Should().ThrowAsync<IdentityAuthenticationException>();
@@ -128,6 +130,7 @@ public sealed class IdentityAuthServiceTests(AuditNodeWebApplicationFactory fact
 
         // Demote every other administrator so this one is provably the last.
         var others = await auth.ListUsersAsync(null, 0, 1000);
+        using var acting = ActAs(scope.ServiceProvider);
         foreach (var other in others.Where(user => user.Id != admin.Id && user.IsSystemAdmin))
             await auth.SetSystemAdminAsync(other.Id, enabled: false);
 
@@ -144,7 +147,7 @@ public sealed class IdentityAuthServiceTests(AuditNodeWebApplicationFactory fact
         var auth = RealAuthService(scope.ServiceProvider);
         await auth.RegisterAsync(new RegisterRequestDto { Username = username, Email = $"{username}@example.test", Password = Password });
         var user = await UserManager(scope.ServiceProvider).FindByNameAsync(username);
-        await auth.SetEnabledAsync(user!.Id, enabled: false);
+        using (ActAs(scope.ServiceProvider)) await auth.SetEnabledAsync(user!.Id, enabled: false);
 
         var act = () => auth.RegisterAsync(new RegisterRequestDto
         {
@@ -188,16 +191,32 @@ public sealed class IdentityAuthServiceTests(AuditNodeWebApplicationFactory fact
     }
 
     /// <summary>
-    /// Resolves the real implementation, bypassing the fixture's fake registration.
+    /// Resolves the real implementation out of the container, bypassing the fixture's fake
+    /// registration of the interfaces. Resolved rather than constructed, so the service keeps
+    /// whatever collaborators it takes from the container.
     /// </summary>
-    private static IdentityAuthService RealAuthService(IServiceProvider provider) => new(
-        provider.GetRequiredService<UserManager<AppUser>>(),
-        provider.GetRequiredService<RoleManager<IdentityRole>>(),
-        provider.GetRequiredService<IIdentityTokenIssuer>(),
-        provider.GetRequiredService<IRefreshTokenStore>(),
-        provider.GetRequiredService<ISystemAdminMutationLock>(),
-        provider.GetRequiredService<AuditNode.Infrastructure.Security.SignInThrottle>(),
-        provider.GetRequiredService<AuditNode.Infrastructure.Data.AuditDbContext>());
+    private static IdentityAuthService RealAuthService(IServiceProvider provider) =>
+        provider.GetRequiredService<IdentityAuthService>();
+
+    /// <summary>
+    /// Names the administrator a call acts as: an administrative change carries its acting user,
+    /// so a test that only wants to change another account has to say who is asking.
+    /// </summary>
+    private static IDisposable ActAs(IServiceProvider provider, string userId = "acting-administrator")
+    {
+        var accessor = provider.GetRequiredService<Microsoft.AspNetCore.Http.IHttpContextAccessor>();
+        accessor.HttpContext = new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal(new ClaimsIdentity(
+                [new Claim(ClaimTypes.NameIdentifier, userId)], "test")),
+        };
+        return new ResetHttpContext(accessor);
+    }
+
+    private sealed class ResetHttpContext(Microsoft.AspNetCore.Http.IHttpContextAccessor accessor) : IDisposable
+    {
+        public void Dispose() => accessor.HttpContext = null;
+    }
 
     private static UserManager<AppUser> UserManager(IServiceProvider provider) =>
         provider.GetRequiredService<UserManager<AppUser>>();

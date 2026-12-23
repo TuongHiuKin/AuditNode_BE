@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AuditNode.API.Controllers;
 using AuditNode.Application.DTOs;
 using AuditNode.Application.Interfaces;
@@ -159,6 +160,48 @@ public class AdminUsersControllerTests
         var result = await controller.Status("break-glass", new(false), default);
 
         result.Should().BeAssignableTo<ConflictObjectResult>();
+    }
+
+    /// <summary>
+    /// A 409 names what refused it, so a client can tell "the last administrator" from "the own
+    /// account" without matching on the sentence. The protected identity cannot be reached
+    /// through a request, so the mapping is pinned here.
+    /// </summary>
+    [Theory]
+    [InlineData("status")]
+    [InlineData("roles")]
+    [InlineData("delete")]
+    public async Task A_protected_identity_conflict_carries_the_protected_code(string action)
+    {
+        var identity = new Mock<IIdentityAdminService>();
+        identity.Setup(x => x.SetEnabledAsync("break-glass", false, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new IdentityProtectedException());
+        identity.Setup(x => x.SetSystemAdminAsync("break-glass", false, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new IdentityProtectedException());
+        identity.Setup(x => x.DeleteUserAsync("break-glass", It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new IdentityProtectedException());
+        var controller = new AdminUsersController(identity.Object, NullLogger<AdminUsersController>.Instance);
+
+        var result = action switch
+        {
+            "status" => await controller.Status("break-glass", new UpdateIdentityStatus(false), default),
+            "roles" => await controller.Roles("break-glass", new UpdateSystemAdminRole(false), default),
+            _ => await controller.Delete("break-glass", default),
+        };
+
+        var conflict = result.Should().BeOfType<ConflictObjectResult>().Subject;
+        var body = ConflictBody(conflict);
+        body.Error.Should().NotBeNullOrWhiteSpace();
+        body.Code.Should().Be("protected");
+    }
+
+    private static (string? Error, string? Code) ConflictBody(ConflictObjectResult conflict)
+    {
+        var json = JsonSerializer.SerializeToElement(
+            conflict.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        return (
+            json.TryGetProperty("error", out var error) ? error.GetString() : null,
+            json.TryGetProperty("code", out var code) ? code.GetString() : null);
     }
 
 }

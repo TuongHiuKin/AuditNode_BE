@@ -35,6 +35,7 @@
 
   <ItemGroup>
     <Compile Remove="Services\PostgresLabelGrantConcurrencyTests.cs" />
+    <Compile Remove="Services\PostgresLastAdministratorProtectionTests.cs" />
     <Compile Remove="Services\PostgresSystemAdminMutationLockTests.cs" />
     <Compile Remove="Services\PostgresTopologyMutationConcurrencyTests.cs" />
   </ItemGroup>
