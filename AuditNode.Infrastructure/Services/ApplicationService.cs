@@ -1,6 +1,7 @@
 using AuditNode.Application.DTOs;
 using AuditNode.Application.Interfaces;
 using AuditNode.Domain.Entities;
+using AuditNode.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using AppEntity = AuditNode.Domain.Entities.Application;
@@ -16,8 +17,10 @@ public class ApplicationService : IApplicationService
     private readonly IGlobalCatalogRepository _catalog;
     private readonly IOwnerLabelService _ownerLabels;
     private readonly TimeProvider _timeProvider;
+    private readonly DeploymentMoveGraphAdjuster? _moveGraph;
+    private readonly AuditDbContext? _context;
 
-    public ApplicationService(IApplicationRepository repository, ILabelAccessService labelAccess, ILabelMutationCoordinator mutationCoordinator, ICurrentUserService currentUser, IGlobalCatalogRepository catalog, IOwnerLabelService ownerLabels, TimeProvider timeProvider)
+    public ApplicationService(IApplicationRepository repository, ILabelAccessService labelAccess, ILabelMutationCoordinator mutationCoordinator, ICurrentUserService currentUser, IGlobalCatalogRepository catalog, IOwnerLabelService ownerLabels, TimeProvider timeProvider, DeploymentMoveGraphAdjuster? moveGraph = null, AuditDbContext? context = null)
     {
         _repository = repository;
         _labelAccess = labelAccess;
@@ -26,6 +29,8 @@ public class ApplicationService : IApplicationService
         _catalog = catalog;
         _ownerLabels = ownerLabels;
         _timeProvider = timeProvider;
+        _moveGraph = moveGraph;
+        _context = context;
     }
 
     public Task<CursorPageDto<ApplicationResponseDto>> GetCatalogPageAsync(CatalogPageQuery query, string? labelKey = null, string? labelValue = null, string? ownerUserId = null, CancellationToken cancellationToken = default) =>
@@ -177,6 +182,9 @@ public class ApplicationService : IApplicationService
                     {
                         deployment.ServerId = updateDto.TargetServerId!.Value;
                         deployment.PortNumber = updateDto.PortNumber!.Value;
+                        if (_moveGraph is not null && _context is not null)
+                            await _moveGraph.ApplyAsync(
+                                _context, access.OwnerUserId, [deployment.Id], updateDto.TargetServerId!.Value);
                     }
                     await _repository.UpdateAsync(application, updateDto.Labels, deployment);
                 });

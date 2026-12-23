@@ -328,6 +328,53 @@ Updates an existing application's metadata and its network residency (server and
 - `400 Bad Request`: Validation failed.
 - `404 Not Found`: Application with the given ID does not exist.
 
+### POST `/api/v1/applications/deployments/move/preview`
+Shows what moving several deployments to another server would do, without changing anything. Either every listed deployment can move or the conflicts name why the move would be refused.
+
+**Request Body (both move endpoints):**
+```json
+{
+  "targetServerId": "uuid",
+  "items": [
+    { "portMappingId": "uuid", "portNumber": 8081 }
+  ]
+}
+```
+- `items` holds 1 to 200 entries and no deployment may appear twice.
+- `portNumber` is optional; left out, the deployment keeps the port it listens on today.
+- `portNumber` outside `1..65535`, an empty `targetServerId`, no items, more than 200 items, or one deployment listed twice answer `400 Bad Request`.
+
+**Response (200 OK, preview and move):**
+```json
+{
+  "items": [
+    {
+      "portMappingId": "uuid",
+      "applicationId": "uuid",
+      "applicationName": "string",
+      "currentServerId": "uuid",
+      "currentServerHostname": "string",
+      "currentPort": 8081,
+      "targetPort": 9081,
+      "conflict": null,
+      "conflictApplicationName": null
+    }
+  ]
+}
+```
+- `conflict` is `null`, `port_in_use` (another deployment holds `targetPort` on the target server; the holding application's name rides in `conflictApplicationName` when the caller can read it, otherwise `conflictApplicationName` is `null`), `duplicate_in_request` (two items ask for the same target port) or `already_on_target` (the deployment already listens on the target server).
+- The preview answers `200 OK` with the item list even when items carry a conflict.
+- Rights match moving one application: edit rights on the application, its present server and the target server, all in the same owner catalog. `403 Forbidden` when any of them is missing; an id the caller cannot see answers `404 Not Found` with the same body as an id that does not exist.
+
+### POST `/api/v1/applications/deployments/move`
+Moves every listed deployment to the target server in one transaction, or none of them. Port mappings keep their ids, so dependencies that point at them stay intact.
+
+- `200 OK`: every deployment moved; the body is the item list above with `conflict` null.
+- `409 Conflict`: any item carries a conflict (including `already_on_target`); the body is the same item list and nothing changed. A port taken by a concurrent move is caught by the unique index on the target server port and also answers `409` with the conflict in the item list, never `500`.
+- `400 Bad Request`, `403 Forbidden`, `404 Not Found`, `500 Internal Server Error`: as on the preview.
+
+**Saved graph after a move:** the move keeps the saved dependency graph valid in the same transaction. When the graph has a box for the target server, the application's node becomes a child of that box at a free place inside it (below the last child in steps of 60; the box grows with its child count and never shrinks). When the graph has no box for the target server, the node loses its parent and keeps its absolute place on the canvas. The topology version rises by one when a node changed, so the next save of the reloaded graph is accepted. The two coordinate systems the saved state uses: a node **with** a parent stores `x`/`y` relative to the parent's top-left corner (a child of a server box sits at `x` 40, `y` 60 + 60 per row); a node **without** a parent stores absolute canvas coordinates, and the absolute place of a nested node is the sum of its own position and every parent up the chain. The same adjustment applies to the single move in `PUT /api/applications/{id}`.
+
 ---
 
 ## 3. Datacenters Endpoints

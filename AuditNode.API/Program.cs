@@ -391,6 +391,8 @@ builder.Services.AddSingleton<ICatalogCursorCodec, CatalogCursorCodec>();
 
 // Register Services
 builder.Services.AddScoped<IApplicationService, AuditNode.Infrastructure.Services.ApplicationService>();
+builder.Services.AddScoped<DeploymentMoveGraphAdjuster>();
+builder.Services.AddScoped<IDeploymentMoveService, DeploymentMoveService>();
 builder.Services.AddScoped<IServerService, AuditNode.Infrastructure.Services.ServerService>();
 builder.Services.AddScoped<IDatacenterService, AuditNode.Infrastructure.Services.DatacenterService>();
 builder.Services.AddScoped<IDependencyService, AuditNode.Infrastructure.Services.DependencyService>();

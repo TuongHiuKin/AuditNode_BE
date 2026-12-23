@@ -13,10 +13,12 @@ namespace AuditNode.API.Controllers;
 public class ApplicationsController : ControllerBase
 {
     private readonly IApplicationService _applicationService;
+    private readonly IDeploymentMoveService _deploymentMoveService;
 
-    public ApplicationsController(IApplicationService applicationService)
+    public ApplicationsController(IApplicationService applicationService, IDeploymentMoveService? deploymentMoveService = null)
     {
         _applicationService = applicationService;
+        _deploymentMoveService = deploymentMoveService!;
     }
 
     [HttpGet]
@@ -149,6 +151,69 @@ public class ApplicationsController : ControllerBase
         catch (Exception)
         {
             return Failure(500, "Application could not be updated.");
+        }
+    }
+
+    [HttpPost("deployments/move/preview")]
+    [ProducesResponseType(typeof(MoveDeploymentsResponseDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(void), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status500InternalServerError)]
+    public async Task<ActionResult<MoveDeploymentsResponseDto>> PreviewMoveDeployments(
+        [FromBody] MoveDeploymentsRequestDto request,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var result = await _deploymentMoveService.PreviewMoveAsync(request, cancellationToken);
+            return result.Status switch
+            {
+                MoveDeploymentsStatus.Success when result.Response is not null => Ok(result.Response),
+                MoveDeploymentsStatus.Conflict when result.Response is not null => Conflict(result.Response),
+                MoveDeploymentsStatus.InvalidRequest =>
+                    BadRequest(Problem(400, "Deployment move request is invalid.")),
+                MoveDeploymentsStatus.NotFound =>
+                    NotFound(Problem(404, "Deployment was not found.")),
+                MoveDeploymentsStatus.Forbidden => Forbid(),
+                _ => Failure(500, "Deployment move could not be previewed.")
+            };
+        }
+        catch (Exception)
+        {
+            return Failure(500, "Deployment move could not be previewed.");
+        }
+    }
+
+    [HttpPost("deployments/move")]
+    [ProducesResponseType(typeof(MoveDeploymentsResponseDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(void), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(MoveDeploymentsResponseDto), StatusCodes.Status409Conflict)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status500InternalServerError)]
+    public async Task<ActionResult<MoveDeploymentsResponseDto>> MoveDeployments(
+        [FromBody] MoveDeploymentsRequestDto request,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var result = await _deploymentMoveService.MoveAsync(request, cancellationToken);
+            return result.Status switch
+            {
+                MoveDeploymentsStatus.Success when result.Response is not null => Ok(result.Response),
+                MoveDeploymentsStatus.Conflict when result.Response is not null => Conflict(result.Response),
+                MoveDeploymentsStatus.InvalidRequest =>
+                    BadRequest(Problem(400, "Deployment move request is invalid.")),
+                MoveDeploymentsStatus.NotFound =>
+                    NotFound(Problem(404, "Deployment was not found.")),
+                MoveDeploymentsStatus.Forbidden => Forbid(),
+                _ => Failure(500, "Deployments could not be moved.")
+            };
+        }
+        catch (Exception)
+        {
+            return Failure(500, "Deployments could not be moved.");
         }
     }
 
