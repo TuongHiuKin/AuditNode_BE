@@ -31,13 +31,14 @@ public class InventorySearchController : ControllerBase
         [FromQuery] string? ownerUserId = null,
         [FromQuery] string? labelKey = null,
         [FromQuery] string? labelValue = null,
+        [FromQuery] List<Guid>? labelIds = null,
         CancellationToken cancellationToken = default)
     {
         try
         {
             var results = await _searchService.SearchAsync(
                 q ?? legacyKeyword ?? string.Empty,
-                CatalogPageQuery.Parse(view, limit, cursor),
+                CatalogPageQuery.Parse(view, limit, cursor, labelIds),
                 ownerUserId,
                 labelKey,
                 labelValue,

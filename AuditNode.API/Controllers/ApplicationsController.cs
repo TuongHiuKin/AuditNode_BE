@@ -29,11 +29,12 @@ public class ApplicationsController : ControllerBase
         [FromQuery] string? view = null,
         [FromQuery] int? limit = null,
         [FromQuery] string? cursor = null,
+        [FromQuery] List<Guid>? labelIds = null,
         CancellationToken cancellationToken = default)
     {
         try
         {
-            var query = CatalogPageQuery.Parse(view, limit, cursor);
+            var query = CatalogPageQuery.Parse(view, limit, cursor, labelIds);
             return Ok(await _applicationService.GetCatalogPageAsync(query, labelKey, labelValue, ownerUserId, cancellationToken));
         }
         catch (CatalogQueryValidationException exception)

@@ -272,7 +272,8 @@ public sealed class GlobalCatalogRepository(
         var normalizedOwnerUserId = ownerUserId?.Trim();
         var normalizedLabelKey = labelKey?.Trim();
         var normalizedLabelValue = labelValue?.Trim();
-        var fingerprint = CatalogFilterFingerprint.Resources(normalizedOwnerUserId, normalizedLabelKey, normalizedLabelValue);
+        var requestedLabelIds = query.LabelIds is { Count: > 0 } ? query.LabelIds.ToArray() : null;
+        var fingerprint = CatalogFilterFingerprint.Resources(normalizedOwnerUserId, normalizedLabelKey, normalizedLabelValue, requestedLabelIds);
         var cursor = Position("servers", query, userId, fingerprint, 1);
         var authorized = AuthorizedServers(userId, query.View, utcNow);
         if (!string.IsNullOrWhiteSpace(normalizedOwnerUserId))
@@ -306,6 +307,10 @@ public sealed class GlobalCatalogRepository(
                         link.Label != null && link.Label.Key == normalizedLabelKey &&
                         (string.IsNullOrWhiteSpace(normalizedLabelValue) || link.Label.Value == normalizedLabelValue)));
             }
+        }
+        if (requestedLabelIds is not null)
+        {
+            authorized = CarryingAnyLabel(authorized, requestedLabelIds, FilterableLabelIds(userId, query.View, utcNow));
         }
         if (cursor is not null)
         {
@@ -374,7 +379,8 @@ public sealed class GlobalCatalogRepository(
         var normalizedLabelKey = labelKey?.Trim();
         var normalizedLabelValue = labelValue?.Trim();
         var normalizedOwnerUserId = ownerUserId?.Trim();
-        var fingerprint = CatalogFilterFingerprint.Resources(normalizedOwnerUserId, normalizedLabelKey, normalizedLabelValue);
+        var requestedLabelIds = query.LabelIds is { Count: > 0 } ? query.LabelIds.ToArray() : null;
+        var fingerprint = CatalogFilterFingerprint.Resources(normalizedOwnerUserId, normalizedLabelKey, normalizedLabelValue, requestedLabelIds);
         var cursor = Position("applications", query, userId, fingerprint, 1);
         var authorized = AuthorizedApplications(userId, query.View, utcNow);
         if (!string.IsNullOrWhiteSpace(normalizedOwnerUserId))
@@ -404,6 +410,10 @@ public sealed class GlobalCatalogRepository(
                         link.Label != null && link.Label.Key == normalizedLabelKey &&
                         (string.IsNullOrWhiteSpace(normalizedLabelValue) || link.Label.Value == normalizedLabelValue)));
             }
+        }
+        if (requestedLabelIds is not null)
+        {
+            authorized = CarryingAnyLabel(authorized, requestedLabelIds, FilterableLabelIds(userId, query.View, utcNow));
         }
         if (cursor is not null)
         {
@@ -620,7 +630,8 @@ public sealed class GlobalCatalogRepository(
         var normalizedOwnerUserId = ownerUserId?.Trim();
         var normalizedLabelKey = labelKey?.Trim();
         var normalizedLabelValue = labelValue?.Trim();
-        var fingerprint = CatalogFilterFingerprint.Search(search, normalizedOwnerUserId, normalizedLabelKey, normalizedLabelValue);
+        var requestedLabelIds = query.LabelIds is { Count: > 0 } ? query.LabelIds.ToArray() : null;
+        var fingerprint = CatalogFilterFingerprint.Search(search, normalizedOwnerUserId, normalizedLabelKey, normalizedLabelValue, requestedLabelIds);
         var cursor = Position("search", query, userId, fingerprint, 2);
         var serverEntities = AuthorizedServers(userId, query.View, utcNow);
         var applicationEntities = AuthorizedApplications(userId, query.View, utcNow);
@@ -660,6 +671,12 @@ public sealed class GlobalCatalogRepository(
                     link.Label.Key == normalizedLabelKey &&
                     (string.IsNullOrWhiteSpace(normalizedLabelValue) || link.Label.Value == normalizedLabelValue)));
             }
+        }
+        if (requestedLabelIds is not null)
+        {
+            var filterableLabelIds = FilterableLabelIds(userId, query.View, utcNow);
+            serverEntities = CarryingAnyLabel(serverEntities, requestedLabelIds, filterableLabelIds);
+            applicationEntities = CarryingAnyLabel(applicationEntities, requestedLabelIds, filterableLabelIds);
         }
         serverEntities = serverEntities
             .Where(server => server.Hostname.ToLower().Contains(search) || server.IpAddress.ToLower().Contains(search));
@@ -980,6 +997,38 @@ public sealed class GlobalCatalogRepository(
                             grant.RevokedAt == null &&
                             (grant.ExpiresAt == null || grant.ExpiresAt > utcNow))
             .Select(grant => grant.LabelId);
+
+    /// <summary>
+    /// The labels a labelIds filter may match for this caller. The owner's own view admits every
+    /// label of their catalog; the shared view admits only the labels granted to the caller, so an
+    /// ungranted id answers the same as an id that does not exist: no rows.
+    /// </summary>
+    private IQueryable<Guid> FilterableLabelIds(string userId, CatalogView view, DateTime utcNow) =>
+        view == CatalogView.Mine
+            ? context.Labels.IgnoreQueryFilters().AsNoTracking()
+                .Where(label => label.OwnerUserId == userId)
+                .Select(label => label.Id)
+            : GrantedLabelIds(userId, utcNow);
+
+    /// <summary>
+    /// Narrows servers to the rows that carry at least one of the label ids, all in the same SQL
+    /// statement as the page read. Servers, applications and both search sources share this rule;
+    /// only the link table differs, because the two link tables are separate entities.
+    /// </summary>
+    private IQueryable<Server> CarryingAnyLabel(IQueryable<Server> servers, Guid[] labelIds, IQueryable<Guid> filterableLabelIds) =>
+        servers.Where(server => context.ServerLabels.IgnoreQueryFilters().Any(link =>
+            link.ServerId == server.Id &&
+            link.OwnerUserId == server.OwnerUserId &&
+            labelIds.Contains(link.LabelId) &&
+            filterableLabelIds.Contains(link.LabelId)));
+
+    /// <summary>Same rule as the server overload, applied to application label links.</summary>
+    private IQueryable<AppEntity> CarryingAnyLabel(IQueryable<AppEntity> applications, Guid[] labelIds, IQueryable<Guid> filterableLabelIds) =>
+        applications.Where(application => context.ApplicationLabels.IgnoreQueryFilters().Any(link =>
+            link.ApplicationId == application.Id &&
+            link.OwnerUserId == application.OwnerUserId &&
+            labelIds.Contains(link.LabelId) &&
+            filterableLabelIds.Contains(link.LabelId)));
 
     /// <summary>Projects "resource → access row" into "resource → granted label ids".</summary>
     private static Dictionary<Guid, Guid[]> SharedLabelMap(IReadOnlyDictionary<Guid, AccessRow> access) =>
