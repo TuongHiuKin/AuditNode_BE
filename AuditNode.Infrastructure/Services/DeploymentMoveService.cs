@@ -44,74 +44,113 @@ public sealed class DeploymentMoveService(
         if (items.Items.Any(item => item.Conflict is not null))
             return new(MoveDeploymentsStatus.Conflict, items);
 
-        var serverIds = move.Snapshots.Select(item => item.CurrentServerId)
-            .Append(move.TargetServerId).Distinct().ToArray();
-        var applicationIds = move.Snapshots.Select(item => item.ApplicationId).Distinct().ToArray();
-        MoveDeploymentsResponseDto? conflictResponse = null;
-        MoveDeploymentsResponseDto? successResponse = null;
-        var innerStatus = MoveDeploymentsStatus.Success;
-
-        try
+        var restarted = false;
+        while (true)
         {
-            var authorized = await mutationCoordinator.ExecuteAsync(
-                move.OwnerUserId,
-                serverIds,
-                applicationIds,
-                async token =>
-                {
-                    var fresh = await ReloadAsync(move, token);
-                    if (fresh is null)
-                    {
-                        innerStatus = MoveDeploymentsStatus.NotFound;
-                        return;
-                    }
-                    var freshMove = move with { Snapshots = fresh };
-                    var freshItems = await BuildItemsAsync(freshMove, token);
-                    if (freshItems.Items.Any(item => item.Conflict is not null))
-                    {
-                        conflictResponse = freshItems;
-                        return;
-                    }
+            var attempt = move;
+            var serverIds = attempt.Snapshots.Select(item => item.CurrentServerId)
+                .Append(attempt.TargetServerId).Distinct().ToArray();
+            var checkedServers = serverIds.ToHashSet();
+            var applicationIds = attempt.Snapshots.Select(item => item.ApplicationId).Distinct().ToArray();
+            MoveDeploymentsResponseDto? conflictResponse = null;
+            MoveDeploymentsResponseDto? successResponse = null;
+            var innerStatus = MoveDeploymentsStatus.Success;
+            var needsRestart = false;
+            var changedServerAgain = false;
 
-                    var movedIds = fresh.Select(item => item.PortMappingId).ToArray();
-                    var mappings = await context.PortMappings
-                        .Where(mapping => movedIds.Contains(mapping.Id))
-                        .ToDictionaryAsync(mapping => mapping.Id, token);
-                    if (mappings.Count != movedIds.Length)
+            try
+            {
+                var authorized = await mutationCoordinator.ExecuteAsync(
+                    attempt.OwnerUserId,
+                    serverIds,
+                    applicationIds,
+                    async token =>
                     {
-                        innerStatus = MoveDeploymentsStatus.NotFound;
-                        return;
-                    }
-                    foreach (var snapshot in fresh)
-                    {
-                        var mapping = mappings[snapshot.PortMappingId];
-                        mapping.ServerId = move.TargetServerId;
-                        mapping.PortNumber = snapshot.TargetPort;
-                    }
-                    await graphAdjuster.ApplyAsync(context, move.OwnerUserId, movedIds, move.TargetServerId, token);
-                    await context.SaveChangesAsync(token);
-                    successResponse = freshItems;
-                },
-                cancellationToken);
-            if (!authorized)
-                return new(MoveDeploymentsStatus.Forbidden);
-        }
-        catch (DbUpdateException exception) when (IsUniqueViolation(exception))
-        {
-            // The unique index on the target port caught a move that raced another transaction.
-            context.ChangeTracker.Clear();
-            var retried = await PrepareAsync(request, cancellationToken);
-            if (retried.Status != MoveDeploymentsStatus.Success || retried.Move is null)
-                return new(retried.Status);
-            var currentItems = await BuildItemsAsync(retried.Move, cancellationToken);
-            return new(MoveDeploymentsStatus.Conflict, currentItems);
-        }
+                        var fresh = await ReloadAsync(attempt, token);
+                        if (fresh is null)
+                        {
+                            innerStatus = MoveDeploymentsStatus.NotFound;
+                            return;
+                        }
+                        if (fresh.Any(item => !checkedServers.Contains(item.CurrentServerId)))
+                        {
+                            // The deployment now listens on a server whose rights were not checked.
+                            if (restarted)
+                            {
+                                changedServerAgain = true;
+                                conflictResponse = await BuildItemsAsync(attempt with { Snapshots = fresh }, token);
+                            }
+                            else
+                            {
+                                needsRestart = true;
+                            }
+                            return;
+                        }
+                        var freshMove = attempt with { Snapshots = fresh };
+                        var freshItems = await BuildItemsAsync(freshMove, token);
+                        if (freshItems.Items.Any(item => item.Conflict is not null))
+                        {
+                            conflictResponse = freshItems;
+                            return;
+                        }
 
-        if (innerStatus != MoveDeploymentsStatus.Success)
-            return new(innerStatus);
-        return conflictResponse is not null
-            ? new(MoveDeploymentsStatus.Conflict, conflictResponse)
-            : new(MoveDeploymentsStatus.Success, successResponse);
+                        var movedIds = fresh.Select(item => item.PortMappingId).ToArray();
+                        var mappings = await context.PortMappings
+                            .Where(mapping => movedIds.Contains(mapping.Id))
+                            .ToDictionaryAsync(mapping => mapping.Id, token);
+                        if (mappings.Count != movedIds.Length)
+                        {
+                            innerStatus = MoveDeploymentsStatus.NotFound;
+                            return;
+                        }
+                        foreach (var snapshot in fresh)
+                        {
+                            var mapping = mappings[snapshot.PortMappingId];
+                            mapping.ServerId = attempt.TargetServerId;
+                            mapping.PortNumber = snapshot.TargetPort;
+                        }
+                        await graphAdjuster.ApplyAsync(context, attempt.OwnerUserId, movedIds, attempt.TargetServerId, token);
+                        await context.SaveChangesAsync(token);
+                        successResponse = freshItems;
+                    },
+                    cancellationToken);
+                if (!authorized)
+                    return new(MoveDeploymentsStatus.Forbidden);
+            }
+            catch (DbUpdateException exception) when (IsUniqueViolation(exception))
+            {
+                // The unique index on the target port caught a move that raced another transaction.
+                context.ChangeTracker.Clear();
+                var retried = await PrepareAsync(request, cancellationToken);
+                if (retried.Status != MoveDeploymentsStatus.Success || retried.Move is null)
+                    return new(retried.Status);
+                var currentItems = await BuildItemsAsync(retried.Move, cancellationToken);
+                return new(MoveDeploymentsStatus.Conflict, currentItems);
+            }
+
+            if (innerStatus != MoveDeploymentsStatus.Success)
+                return new(innerStatus);
+            if (needsRestart)
+            {
+                // Start over once after the first transaction has ended, with an empty change tracker
+                // so nothing of the first attempt can be saved by the second.
+                restarted = true;
+                context.ChangeTracker.Clear();
+                var reprepared = await PrepareAsync(request, cancellationToken);
+                if (reprepared.Status != MoveDeploymentsStatus.Success || reprepared.Move is null)
+                    return new(reprepared.Status);
+                move = reprepared.Move;
+                var rechecked = await BuildItemsAsync(move, cancellationToken);
+                if (rechecked.Items.Any(item => item.Conflict is not null))
+                    return new(MoveDeploymentsStatus.Conflict, rechecked);
+                continue;
+            }
+            if (changedServerAgain)
+                return new(MoveDeploymentsStatus.Conflict, conflictResponse);
+            return conflictResponse is not null
+                ? new(MoveDeploymentsStatus.Conflict, conflictResponse)
+                : new(MoveDeploymentsStatus.Success, successResponse);
+        }
     }
 
     private async Task<SnapshotResult> PrepareAsync(MoveDeploymentsRequestDto? request, CancellationToken cancellationToken)

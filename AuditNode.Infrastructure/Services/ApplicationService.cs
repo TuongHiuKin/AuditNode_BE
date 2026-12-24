@@ -180,9 +180,10 @@ public class ApplicationService : IApplicationService
                     application.TechStack = updateDto.TechStack;
                     if (deployment is not null)
                     {
+                        var serverChanged = originalServerId != updateDto.TargetServerId!.Value;
                         deployment.ServerId = updateDto.TargetServerId!.Value;
                         deployment.PortNumber = updateDto.PortNumber!.Value;
-                        if (_moveGraph is not null && _context is not null)
+                        if (serverChanged && _moveGraph is not null && _context is not null)
                             await _moveGraph.ApplyAsync(
                                 _context, access.OwnerUserId, [deployment.Id], updateDto.TargetServerId!.Value);
                     }

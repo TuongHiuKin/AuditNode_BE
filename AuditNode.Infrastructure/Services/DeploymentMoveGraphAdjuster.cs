@@ -30,6 +30,9 @@ public sealed class DeploymentMoveGraphAdjuster
     {
         if (movedPortMappingIds.Count == 0) return false;
 
+        // Lock the owner state row before reading the nodes, as TopologyCommandService does: a graph
+        // save that commits in between would otherwise be overwritten with old positions.
+        var state = await LockOwnerStateAsync(context, ownerUserId, cancellationToken);
         var nodes = await context.TopologyNodes.IgnoreQueryFilters()
             .Where(node => node.OwnerUserId == ownerUserId)
             .ToListAsync(cancellationToken);
@@ -65,7 +68,6 @@ public sealed class DeploymentMoveGraphAdjuster
         }
         if (!changed) return false;
 
-        var state = await LockOwnerStateAsync(context, ownerUserId, cancellationToken);
         state.TopologyVersion++;
         state.UpdatedAt = DateTime.UtcNow;
         return true;
@@ -82,7 +84,11 @@ public sealed class DeploymentMoveGraphAdjuster
         node.X = PlaceX;
         node.Y = nextY;
 
-        var requiredHeight = Math.Max(BoxMinHeight, BoxHeaderHeight + (children.Count + 1) * BoxRowStep);
+        // The box must cover the new row as well as its children, so a child far below the others
+        // still fits inside it.
+        var requiredHeight = Math.Max(
+            BoxMinHeight,
+            Math.Max(BoxHeaderHeight + (children.Count + 1) * BoxRowStep, nextY + BoxHeaderHeight));
         if (!box.Height.HasValue || box.Height.Value < requiredHeight)
             box.Height = requiredHeight;
     }
