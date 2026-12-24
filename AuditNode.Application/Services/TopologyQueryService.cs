@@ -21,8 +21,9 @@ public sealed class TopologyQueryService(ITopologyRepository repository) : ITopo
         string? environment = null,
         Guid? datacenterId = null,
         List<string>? labels = null,
-        string? ownerUserId = null) =>
-        repository.GetDependencyMapAsync(environment, datacenterId, labels, ownerUserId);
+        string? ownerUserId = null,
+        IReadOnlyCollection<Guid>? labelIds = null) =>
+        repository.GetDependencyMapAsync(environment, datacenterId, labels, ownerUserId, labelIds);
 
     public Task<IEnumerable<ApplicationStatusDto>> GetStatusAsync(string? ownerUserId = null) =>
         repository.GetApplicationStatusAsync(ownerUserId);

@@ -672,7 +672,7 @@ public class TopologyRepository : ITopologyRepository
         });
     }
 
-    public async Task<DependencyMapDto> GetDependencyMapAsync(string? environment = null, Guid? datacenterId = null, List<string>? labels = null, string? ownerUserId = null)
+    public async Task<DependencyMapDto> GetDependencyMapAsync(string? environment = null, Guid? datacenterId = null, List<string>? labels = null, string? ownerUserId = null, IReadOnlyCollection<Guid>? labelIds = null)
     {
         var scope = await ResolveReadScopeAsync(ownerUserId);
         if (scope is null) return new();
@@ -701,6 +701,16 @@ public class TopologyRepository : ITopologyRepository
         {
             serverQuery = serverQuery.Where(s => s.Labels.Any(l =>
                 labels.Contains(l.Key) || labels.Contains(l.Value) || labels.Contains(l.Key + ":" + l.Value)));
+        }
+
+        var requestedLabelIds = LabelIdFilter.Normalize(labelIds);
+        if (requestedLabelIds is not null)
+        {
+            // Same cut as the `labels` filter above, made on the label identity: a server is
+            // selected when it carries one of the ids and that label takes part in this read.
+            var filterableLabelIds = FilterableLabelIds(scope);
+            serverQuery = serverQuery.Where(s => s.Labels.Any(label =>
+                requestedLabelIds.Contains(label.Id) && filterableLabelIds.Contains(label.Id)));
         }
 
         var servers = await serverQuery.ToListAsync();
@@ -898,6 +908,28 @@ public class TopologyRepository : ITopologyRepository
         if (string.IsNullOrWhiteSpace(actorUserId)) return Task.FromResult<OwnerGraphAccessDto?>(null);
         var selectedOwner = string.IsNullOrWhiteSpace(ownerUserId) ? actorUserId : ownerUserId.Trim();
         return _graphAccess.ResolveAsync(selectedOwner);
+    }
+
+    /// <summary>
+    /// The labels a labelIds filter may match on the map. The owner's own graph admits every label
+    /// of the catalog; a granted view admits only the labels granted to the caller, so an ungranted
+    /// id answers like an id that does not exist: no servers.
+    /// </summary>
+    private IQueryable<Guid> FilterableLabelIds(OwnerGraphAccessDto scope)
+    {
+        if (scope.EffectivePermission == LabelEffectivePermission.Owner)
+            return _context.Labels.IgnoreQueryFilters().AsNoTracking()
+                .Where(label => label.OwnerUserId == scope.OwnerUserId)
+                .Select(label => label.Id);
+        var actorUserId = _currentUser.UserId;
+        var now = DateTime.UtcNow;
+        return _context.LabelGrants.IgnoreQueryFilters().AsNoTracking()
+            .Where(grant => grant.OwnerUserId == scope.OwnerUserId &&
+                            grant.GranteeUserId == actorUserId &&
+                            grant.TokenHash == null &&
+                            grant.RevokedAt == null &&
+                            (grant.ExpiresAt == null || grant.ExpiresAt > now))
+            .Select(grant => grant.LabelId);
     }
 
 }

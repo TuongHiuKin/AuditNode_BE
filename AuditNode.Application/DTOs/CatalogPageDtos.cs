@@ -2,9 +2,13 @@ using AuditNode.Application.Exceptions;
 
 namespace AuditNode.Application.DTOs;
 
-public sealed record CatalogPageQuery(CatalogView View = CatalogView.Mine, int Limit = 25, string? Cursor = null)
+public sealed record CatalogPageQuery(
+    CatalogView View = CatalogView.Mine,
+    int Limit = 25,
+    string? Cursor = null,
+    IReadOnlyCollection<Guid>? LabelIds = null)
 {
-    public static CatalogPageQuery Parse(string? view, int? limit, string? cursor)
+    public static CatalogPageQuery Parse(string? view, int? limit, string? cursor, IReadOnlyCollection<Guid>? labelIds = null)
     {
         var parsedView = string.IsNullOrWhiteSpace(view)
             ? CatalogView.Mine
@@ -17,7 +21,8 @@ public sealed record CatalogPageQuery(CatalogView View = CatalogView.Mine, int L
         var parsedLimit = limit ?? 25;
         if (parsedLimit is < 1 or > 100)
             throw new CatalogQueryValidationException("Catalog limit must be between 1 and 100.");
-        return new CatalogPageQuery(parsedView, parsedLimit, string.IsNullOrWhiteSpace(cursor) ? null : cursor);
+        return new CatalogPageQuery(
+            parsedView, parsedLimit, string.IsNullOrWhiteSpace(cursor) ? null : cursor, LabelIdFilter.Normalize(labelIds));
     }
 }
 

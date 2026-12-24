@@ -20,7 +20,7 @@ The cookie is named `auditnode.refresh_token`, is HttpOnly and Secure, uses `Sam
 
 | Method | Route | Notes |
 |---|---|---|
-| GET | `/api/v1/servers` | Owner/Label-Grant-filtered list |
+| GET | `/api/v1/servers` | Owner/Label-Grant-filtered list; optional `labelKey`, `labelValue` and `labelIds` filters |
 | GET | `/api/v1/servers/{id}` | Single server or 404 |
 | POST | `/api/v1/servers` | Validates IPv4 and same-owner datacenter; returns 201 |
 | PUT | `/api/v1/servers/{id}` | Updates metadata including IP address; returns 204 |
@@ -33,7 +33,7 @@ Duplicate IP addresses within one owner catalog produce 409. Server responses/ex
 
 | Method | Route | Notes |
 |---|---|---|
-| GET | `/api/v1/applications?labelKey={key}&labelValue={value}` | Owner/Label-Grant-filtered list and optional label filter |
+| GET | `/api/v1/applications?labelKey={key}&labelValue={value}` | Owner/Label-Grant-filtered list and optional label filter (`labelKey`, `labelValue`, repeated `labelIds`) |
 | GET | `/api/v1/applications/{id}` | Application, labels, and deployments |
 | POST | `/api/v1/applications` | Creates metadata, labels, and an optional initial deployment atomically |
 | PUT | `/api/v1/applications/{id}` | Updates metadata; omitted `labels` preserves labels, `[]` clears them |
@@ -78,7 +78,7 @@ The list filters both stay inside the caller's catalog and combine with AND. `se
 | Method | Route | Notes |
 |---|---|---|
 | GET | `/api/v1/topology/tree` | Supports datacenter, labels, `skip`, and `take`; invalid paging returns 400 |
-| GET | `/api/v1/topology/map` | Owner/Label-Grant-scoped topology projection |
+| GET | `/api/v1/topology/map` | Owner/Label-Grant-scoped topology projection; optional `labelIds` filter selects servers |
 | GET | `/api/v1/topology/status` | Owner/Label-Grant-scoped status summary |
 | GET | `/api/v1/topology/state` | Loads canonical `{nodes, edges}` state |
 | POST/PUT | `/api/v1/topology/state` | Validates and saves the complete state; returns 204 |
@@ -87,6 +87,14 @@ The list filters both stay inside the caller's catalog and combine with AND. `se
 Each `DependencyItemDto` carries **exactly one destination**: either `DestAppId` + `DestinationPortMappingId` (internal), or `ExternalServiceId` (third-party). Sending neither, or both, returns 400. The database enforces the same rule through `ck_app_dependencies_single_destination`, because the application layer is not the only possible writer.
 
 Topology application nodes use `PortMappingId` as stable node identity and also expose typed `AppId`, `ServerId`, and `PortMappingId`. Server nodes expose `ServerId`. A connection retains `SourceAppId`, `TargetAppId`, `DestinationPortMappingId`, and `DestinationServerId`. State nodes preserve node/frame type, parent, position, size, label, and reference; edges preserve endpoints, handles, type, label, and reference. Validation rejects empty IDs, missing or cross-owner references, invalid parents, cycles, self-loops, duplicate identities, and destination mappings that do not belong to the destination application. Separate `/frames` and `/topology/sync` routes are not part of the canonical contract.
+
+### Filtering lists, search and the map by label ids
+
+`GET /api/v1/servers`, `GET /api/v1/applications`, `GET /api/v1/search` and `GET /api/v1/topology/map` accept a repeated `labelIds` query parameter, one label id from `GET /api/v1/labels` per value (`?labelIds={id}&labelIds={id}`). A row matches when it carries at least one of those labels, compared on the label identity, so `env: prod` and `tier: prod` remain two different filters. On the map the parameter selects servers, as the `labels` parameter does. `labelKey`, `labelValue` and `labels` keep working unchanged and combine with `labelIds` as AND: a row must match both kinds of filter.
+
+At most 20 ids are accepted, and the limit counts the ids as sent, before repeated ones are removed. More than 20 ids, or an empty id (`labelIds=` or an all-zero GUID), returns 400 with Problem Details on all four routes. `labelIds` is part of the cursor's filter fingerprint, so a cursor is refused with 400 when the filter changes; the order and the repetition of the ids do not change the fingerprint, and a request without `labelIds` keeps the fingerprint it had before the filter existed, so cursors already handed out stay valid.
+
+In the shared view only the labels granted to the caller take part: an id that was not granted and an id that does not exist both match no rows.
 
 ### Runtime probe status
 

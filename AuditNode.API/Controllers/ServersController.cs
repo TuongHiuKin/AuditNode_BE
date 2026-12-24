@@ -29,12 +29,13 @@ public class ServersController : ControllerBase
         [FromQuery] string? ownerUserId = null,
         [FromQuery] string? labelKey = null,
         [FromQuery] string? labelValue = null,
+        [FromQuery] List<Guid>? labelIds = null,
         CancellationToken cancellationToken = default)
     {
         try
         {
             var result = await _serverService.GetCatalogPageAsync(
-                CatalogPageQuery.Parse(view, limit, cursor), ownerUserId, labelKey, labelValue, cancellationToken);
+                CatalogPageQuery.Parse(view, limit, cursor, labelIds), ownerUserId, labelKey, labelValue, cancellationToken);
             return Ok(result);
         }
         catch (CatalogQueryValidationException exception)

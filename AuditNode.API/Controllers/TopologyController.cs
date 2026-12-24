@@ -3,6 +3,7 @@ using AuditNode.Application.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using AuditNode.API.Security;
+using AuditNode.Application.Exceptions;
 
 namespace AuditNode.API.Controllers;
 
@@ -48,11 +49,17 @@ public class TopologyController : ControllerBase
         [FromQuery] string? environment,
         [FromQuery] Guid? datacenterId,
         [FromQuery] List<string>? labels = null,
-        [FromQuery] string? ownerUserId = null)
+        [FromQuery] string? ownerUserId = null,
+        [FromQuery] List<Guid>? labelIds = null)
     {
         try
         {
-            return Ok(await _topologyQueryService.GetDependencyMapAsync(environment, datacenterId, labels, ownerUserId));
+            return Ok(await _topologyQueryService.GetDependencyMapAsync(
+                environment, datacenterId, labels, ownerUserId, LabelIdFilter.Normalize(labelIds)));
+        }
+        catch (CatalogQueryValidationException exception)
+        {
+            return BadRequest(Problem(400, exception.Message));
         }
         catch (Exception)
         {

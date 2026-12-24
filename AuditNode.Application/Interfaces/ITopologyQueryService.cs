@@ -19,7 +19,8 @@ public interface ITopologyQueryService
         string? environment = null,
         Guid? datacenterId = null,
         List<string>? labels = null,
-        string? ownerUserId = null);
+        string? ownerUserId = null,
+        IReadOnlyCollection<Guid>? labelIds = null);
 
     Task<IEnumerable<ApplicationStatusDto>> GetStatusAsync(string? ownerUserId = null);
 
