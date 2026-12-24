@@ -6,6 +6,7 @@ using AuditNode.Infrastructure.Identity;
 using AuditNode.Infrastructure.Security;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace AuditNode.Infrastructure.Services;
 
@@ -23,7 +24,8 @@ public sealed class IdentityAuthService(
     IRefreshTokenStore refreshTokens,
     ISystemAdminMutationLock systemAdminLock,
     SignInThrottle throttle,
-    AuditNode.Infrastructure.Data.AuditDbContext dbContext) : IIdentityAuthService, IIdentityAdminService
+    AuditNode.Infrastructure.Data.AuditDbContext dbContext,
+    ICurrentUserService currentUser) : IIdentityAuthService, IIdentityAdminService
 {
     public const string SystemAdminRole = "SystemAdmin";
 
@@ -97,7 +99,7 @@ public sealed class IdentityAuthService(
         if (created.Succeeded) return;
 
         if (created.Errors.Any(error => error.Code.StartsWith("Duplicate", StringComparison.Ordinal)))
-            throw new IdentityConflictException();
+            throw new IdentityConflictException(IdentityConflictReason.IdentityExists);
 
         // Identity rejected the data itself (weak password, invalid characters). Reporting this as
         // an authentication failure would tell the caller "wrong credentials" about a request that
@@ -262,7 +264,10 @@ public sealed class IdentityAuthService(
             var user = await users.FindByIdAsync(userId) ?? throw new IdentityAuthenticationException();
 
             if (!enabled)
+            {
+                RefuseSelfAction(userId);
                 await EnsureRemainingEnabledAdminAsync(user);
+            }
 
             // A dedicated column, not LockoutEnd: the framework writes LockoutEnd when it
             // throttles failed attempts, so storing "disabled" there made the two states
@@ -283,8 +288,16 @@ public sealed class IdentityAuthService(
             await refreshTokens.RevokeAllForUserAsync(user.Id, cancellationToken);
         }, cancellationToken);
 
-    public async Task CreateUserAsync(CreateIdentityAdminUserDto request, CancellationToken cancellationToken = default)
+    public async Task<string> CreateUserAsync(CreateIdentityAdminUserDto request, CancellationToken cancellationToken = default)
     {
+        // The account and its role are written in one transaction: a grant that does not succeed
+        // must leave no account behind, and a stop between the two writes must not leave an
+        // account without the role the caller asked for. Disposing the transaction without a
+        // commit rolls both writes back.
+        await using var transaction = dbContext.Database.IsRelational()
+            ? await dbContext.Database.BeginTransactionAsync(cancellationToken)
+            : null;
+
         var user = new AppUser
         {
             UserName = request.Username,
@@ -292,16 +305,94 @@ public sealed class IdentityAuthService(
             EmailConfirmed = true,
         };
 
-        var created = await users.CreateAsync(user, request.Password);
-        if (created.Succeeded) return;
+        IdentityResult created;
+        try
+        {
+            created = await users.CreateAsync(user, request.Password);
+        }
+        catch (DbUpdateException exception) when (IsUniqueViolation(exception))
+        {
+            // Two requests creating the same name at once both pass the duplicate check; the
+            // unique index decides, and the loser is a conflict rather than a server error.
+            throw new IdentityConflictException(IdentityConflictReason.IdentityExists);
+        }
 
-        if (created.Errors.Any(error => error.Code.StartsWith("Duplicate", StringComparison.Ordinal)))
-            throw new IdentityConflictException();
+        if (!created.Succeeded)
+        {
+            if (created.Errors.Any(error => error.Code.StartsWith("Duplicate", StringComparison.Ordinal)))
+                throw new IdentityConflictException(IdentityConflictReason.IdentityExists);
 
-        // Identity rejected the data itself (weak password, invalid characters). Reporting this as
-        // an authentication failure would tell the caller "wrong credentials" about a request that
-        // had no credentials to be wrong — and would hide which field needs fixing.
-        throw new IdentityValidationException(GroupByIdentityError(created.Errors));
+            // Identity rejected the data itself (weak password, invalid characters). Reporting this as
+            // an authentication failure would tell the caller "wrong credentials" about a request that
+            // had no credentials to be wrong — and would hide which field needs fixing.
+            throw new IdentityValidationException(GroupByIdentityError(created.Errors));
+        }
+
+        if (request.SystemAdmin)
+            await GrantSystemAdminRoleAsync(user);
+
+        if (transaction is not null)
+            await transaction.CommitAsync(cancellationToken);
+
+        return user.Id;
+    }
+
+    /// <summary>
+    /// Grants the SystemAdmin role to the account created in the same transaction, creating the
+    /// role when it is missing. A grant that does not succeed throws, and the transaction rolls
+    /// the account back with it.
+    /// </summary>
+    private async Task GrantSystemAdminRoleAsync(AppUser user)
+    {
+        IdentityResult granted;
+        try
+        {
+            if (!await roles.RoleExistsAsync(SystemAdminRole))
+            {
+                var createdRole = await roles.CreateAsync(new IdentityRole(SystemAdminRole));
+                if (!createdRole.Succeeded && !await roles.RoleExistsAsync(SystemAdminRole))
+                    throw new IdentityInvariantViolationException();
+            }
+
+            granted = await users.AddToRoleAsync(user, SystemAdminRole);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException and not IdentityInvariantViolationException)
+        {
+            throw new IdentityInvariantViolationException(exception);
+        }
+
+        if (!granted.Succeeded)
+            throw new IdentityInvariantViolationException();
+    }
+
+    public async Task UpdateUserAsync(string userId, UpdateIdentityAdminUserDto request, CancellationToken cancellationToken = default)
+    {
+        var user = await users.FindByIdAsync(userId) ?? throw new IdentityAuthenticationException();
+
+        // Assign the fields and save once. SetUserNameAsync and SetEmailAsync both rotate the
+        // security stamp, which would end the account's session on an edit that is not a sign-out;
+        // assigning directly keeps the stamp, and the update still runs the identity validators.
+        user.UserName = request.Username;
+        user.Email = request.Email;
+
+        IdentityResult updated;
+        try
+        {
+            updated = await users.UpdateAsync(user);
+        }
+        catch (DbUpdateException exception) when (IsUniqueViolation(exception))
+        {
+            // The duplicate check passed before this write and the unique index refused it
+            // afterwards, because another request took the name in between.
+            throw new IdentityConflictException(IdentityConflictReason.IdentityExists);
+        }
+
+        if (updated.Succeeded) return;
+
+        if (updated.Errors.Any(error => error.Code.StartsWith("Duplicate", StringComparison.Ordinal)))
+            throw new IdentityConflictException(IdentityConflictReason.IdentityExists);
+
+        throw new IdentityValidationException(GroupByIdentityError(updated.Errors));
     }
 
     public Task SetSystemAdminAsync(string userId, bool enabled, CancellationToken cancellationToken = default) =>
@@ -313,7 +404,10 @@ public sealed class IdentityAuthService(
             if (enabled == isAdmin) return;
 
             if (!enabled)
+            {
+                RefuseSelfAction(userId);
                 await EnsureRemainingEnabledAdminAsync(user);
+            }
 
             var mutation = enabled
                 ? await users.AddToRoleAsync(user, SystemAdminRole)
@@ -332,6 +426,8 @@ public sealed class IdentityAuthService(
         await systemAdminLock.ExecuteAsync(async _ =>
         {
             var user = await users.FindByIdAsync(userId) ?? throw new IdentityAuthenticationException();
+            RefuseSelfAction(userId);
+
             var isAdmin = await users.IsInRoleAsync(user, SystemAdminRole);
             if (isAdmin) await EnsureRemainingEnabledAdminAsync(user);
 
@@ -343,7 +439,7 @@ public sealed class IdentityAuthService(
                 await dbContext.Applications.IgnoreQueryFilters().AnyAsync(row => row.OwnerUserId == userId, cancellationToken) ||
                 await dbContext.ExternalServices.IgnoreQueryFilters().AnyAsync(row => row.OwnerUserId == userId, cancellationToken) ||
                 await dbContext.Labels.IgnoreQueryFilters().AnyAsync(row => row.OwnerUserId == userId, cancellationToken);
-            if (ownsCatalog) throw new IdentityConflictException();
+            if (ownsCatalog) throw new IdentityConflictException(IdentityConflictReason.OwnsCatalog);
 
             var mutation = await users.DeleteAsync(user);
             if (!mutation.Succeeded) throw new IdentityInvariantViolationException();
@@ -395,6 +491,34 @@ public sealed class IdentityAuthService(
     };
 
     /// <summary>
+    /// Refuses a lock, a demotion or a deletion when there is no acting user to hold responsible,
+    /// or when the acting user is the account being changed. Unlocking and promoting do not call
+    /// this; an administrator who has locked the own account still needs a way back in.
+    /// </summary>
+    private void RefuseSelfAction(string targetUserId)
+    {
+        var actingUserId = currentUser.UserId;
+        if (string.IsNullOrWhiteSpace(actingUserId) ||
+            string.Equals(actingUserId, targetUserId, StringComparison.Ordinal))
+            throw new IdentityConflictException(IdentityConflictReason.SelfAction);
+    }
+
+    /// <summary>
+    /// The unique indexes on the identity table are the last word on duplicate names: a check
+    /// before the write can pass for two requests at once, and then one of the two writes fails
+    /// with this error instead of the duplicate result Identity reports.
+    /// </summary>
+    private static bool IsUniqueViolation(DbUpdateException exception)
+    {
+        for (Exception? current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>
     /// Refuses to remove the last enabled SystemAdmin, which would lock every
     /// administrator out of the product.
     /// </summary>
@@ -404,6 +528,6 @@ public sealed class IdentityAuthService(
 
         var admins = await users.GetUsersInRoleAsync(SystemAdminRole);
         if (IsEnabled(target) && admins.Count(IsEnabled) <= 1)
-            throw new IdentityConflictException();
+            throw new IdentityConflictException(IdentityConflictReason.LastAdmin);
     }
 }

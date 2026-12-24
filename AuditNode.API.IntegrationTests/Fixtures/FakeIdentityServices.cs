@@ -40,7 +40,9 @@ public sealed class FakeIdentityServices : IIdentityAuthService, IIdentityAdminS
         Task.FromResult<IReadOnlyList<IdentityAdminUserDto>>([]);
 
     public Task SetEnabledAsync(string userId, bool enabled, CancellationToken cancellationToken = default) => Task.CompletedTask;
-    public Task CreateUserAsync(CreateIdentityAdminUserDto request, CancellationToken cancellationToken = default) => Task.CompletedTask;
+    public Task<string> CreateUserAsync(CreateIdentityAdminUserDto request, CancellationToken cancellationToken = default) =>
+        Task.FromResult(string.Empty);
+    public Task UpdateUserAsync(string userId, UpdateIdentityAdminUserDto request, CancellationToken cancellationToken = default) => Task.CompletedTask;
     public Task SetSystemAdminAsync(string userId, bool enabled, CancellationToken cancellationToken = default) => Task.CompletedTask;
     public Task DeleteUserAsync(string userId, CancellationToken cancellationToken = default) => Task.CompletedTask;
     public Task<IdentityAdminUserDto?> GetUserAsync(string userId, CancellationToken cancellationToken = default) => Task.FromResult<IdentityAdminUserDto?>(null);

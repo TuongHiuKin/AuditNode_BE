@@ -34,6 +34,8 @@
   <ItemGroup>
     <Compile Include="..\AuditNode.Tests\Services\PostgresLabelGrantConcurrencyTests.cs"
              Link="Existing\PostgresLabelGrantConcurrencyTests.cs" />
+    <Compile Include="..\AuditNode.Tests\Services\PostgresLastAdministratorProtectionTests.cs"
+             Link="Existing\PostgresLastAdministratorProtectionTests.cs" />
     <Compile Include="..\AuditNode.Tests\Services\PostgresSystemAdminMutationLockTests.cs"
              Link="Existing\PostgresSystemAdminMutationLockTests.cs" />
     <Compile Include="..\AuditNode.Tests\Services\PostgresTopologyMutationConcurrencyTests.cs"
