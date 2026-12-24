@@ -329,6 +329,7 @@ public sealed class LabelIdsFilterTests(AuditNodeWebApplicationFactory factory)
             catalog.Server("s-a-off", datacenter, "Prod");
             catalog.Server("s-b-on", datacenter, "Prod", env);
             catalog.Server("s-c-on", datacenter, "Prod", tier);
+            catalog.Server("s-d-on", datacenter, "Prod", env);
         });
         using var client = await ClientAsync(seed.OwnerId);
 
