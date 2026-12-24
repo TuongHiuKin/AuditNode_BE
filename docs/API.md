@@ -142,7 +142,7 @@ The rules are enforced on the server, whatever a client shows:
 
 1. An administrator cannot lock, demote or delete the own account; the service refuses the change inside the administrator mutation lock, so it holds for any caller of the service and not only for the HTTP route. Unlocking an account and granting the role are not affected.
 2. Administrators can lock, demote and delete each other, but one enabled administrator always remains. The check runs under the same lock, so two administrators acting on each other at the same time leave exactly one of them refused.
-3. A new account is created with a role: `POST /api/v1/admin/users` takes an optional `systemAdmin` (default false, so existing clients keep creating normal users). The account and the role are created together or not at all; a failed role grant removes the account.
+3. A new account is created with a role: `POST /api/v1/admin/users` takes an optional `systemAdmin` (default false, so existing clients keep creating normal users). The account and the role are written in one transaction, so they exist together or not at all: a failed role grant rolls the account back.
 4. `PUT /api/v1/admin/users/{id}` edits `username` and `email`, both required. Validation and answers match create: 400 naming the field, 409 when the name or the address is taken, 404 for an unknown id, 204 on success. Nothing is stored when one of the two is refused. The account keeps its session: the security stamp is not rotated, so the refresh token stays valid and the next access token carries the new name and address. Editing the own account is allowed; no password changes through this route.
 
 Every 409 from this controller carries a stable `code` beside the `error` sentence:

@@ -14,10 +14,10 @@ using Xunit;
 namespace AuditNode.Tests.Services;
 
 /// <summary>
-/// The administration paths of the identity service that the HTTP and database suites cannot
-/// drive to a refusal on demand: a role grant that fails after the account row exists, and a
-/// unique index that refuses a write the duplicate check let through. The store is mocked here
-/// on purpose; the real store is exercised by the integration suites.
+/// The administration paths of the identity service that the HTTP suite cannot drive to a refusal
+/// on demand: the role grant on create, and a unique index that refuses a write the duplicate
+/// check let through. The store is mocked here on purpose; the real store is exercised by the
+/// integration suites, where a refused role grant is proved to roll the account back.
 /// </summary>
 public sealed class IdentityAuthServiceAdministrationTests
 {
@@ -52,43 +52,6 @@ public sealed class IdentityAuthServiceAdministrationTests
             new CreateIdentityAdminUserDto("plain-user", "plain-user@example.test", Password));
 
         harness.Users.Verify(m => m.AddToRoleAsync(It.IsAny<AppUser>(), It.IsAny<string>()), Times.Never);
-    }
-
-    [Fact]
-    public async Task Creating_an_administrator_removes_the_account_when_the_role_grant_is_refused()
-    {
-        var harness = new Harness();
-        AppUser? created = null;
-        harness.Users.Setup(m => m.CreateAsync(It.IsAny<AppUser>(), Password))
-            .Callback<AppUser, string>((user, _) => created = user)
-            .ReturnsAsync(IdentityResult.Success);
-        harness.Users.Setup(m => m.AddToRoleAsync(It.IsAny<AppUser>(), IdentityAuthService.SystemAdminRole))
-            .ReturnsAsync(IdentityResult.Failed(new IdentityError { Code = "RoleGrantRefused", Description = "Role grant refused." }));
-
-        var act = () => harness.Service.CreateUserAsync(
-            new CreateIdentityAdminUserDto("half-admin", "half-admin@example.test", Password, SystemAdmin: true));
-
-        await act.Should().ThrowAsync<IdentityInvariantViolationException>();
-        harness.Users.Verify(m => m.DeleteAsync(created!), Times.Once, "the account must not outlive a role it never received");
-    }
-
-    [Fact]
-    public async Task Creating_an_administrator_removes_the_account_when_the_role_grant_throws()
-    {
-        var harness = new Harness();
-        AppUser? created = null;
-        harness.Users.Setup(m => m.CreateAsync(It.IsAny<AppUser>(), Password))
-            .Callback<AppUser, string>((user, _) => created = user)
-            .ReturnsAsync(IdentityResult.Success);
-        harness.Users.Setup(m => m.AddToRoleAsync(It.IsAny<AppUser>(), IdentityAuthService.SystemAdminRole))
-            .ThrowsAsync(new InvalidOperationException("Role SYSTEMADMIN does not exist."));
-
-        var act = () => harness.Service.CreateUserAsync(
-            new CreateIdentityAdminUserDto("half-admin-throws", "half-admin-throws@example.test", Password, SystemAdmin: true));
-
-        var thrown = (await act.Should().ThrowAsync<IdentityInvariantViolationException>()).Which;
-        thrown.InnerException.Should().BeOfType<InvalidOperationException>();
-        harness.Users.Verify(m => m.DeleteAsync(created!), Times.Once, "the account must not outlive a role it never received");
     }
 
     [Fact]
@@ -172,7 +135,6 @@ public sealed class IdentityAuthServiceAdministrationTests
             Roles = new Mock<RoleManager<IdentityRole>>(
                 new Mock<IRoleStore<IdentityRole>>().Object, null!, null!, null!, null!);
             Roles.Setup(m => m.RoleExistsAsync(IdentityAuthService.SystemAdminRole)).ReturnsAsync(true);
-            Users.Setup(m => m.DeleteAsync(It.IsAny<AppUser>())).ReturnsAsync(IdentityResult.Success);
             RefreshTokens = new Mock<IRefreshTokenStore>();
 
             var options = new DbContextOptionsBuilder<AuditDbContext>()

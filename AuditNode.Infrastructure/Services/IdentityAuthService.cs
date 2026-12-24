@@ -290,6 +290,14 @@ public sealed class IdentityAuthService(
 
     public async Task<string> CreateUserAsync(CreateIdentityAdminUserDto request, CancellationToken cancellationToken = default)
     {
+        // The account and its role are written in one transaction: a grant that does not succeed
+        // must leave no account behind, and a stop between the two writes must not leave an
+        // account without the role the caller asked for. Disposing the transaction without a
+        // commit rolls both writes back.
+        await using var transaction = dbContext.Database.IsRelational()
+            ? await dbContext.Database.BeginTransactionAsync(cancellationToken)
+            : null;
+
         var user = new AppUser
         {
             UserName = request.Username,
@@ -323,13 +331,16 @@ public sealed class IdentityAuthService(
         if (request.SystemAdmin)
             await GrantSystemAdminRoleAsync(user);
 
+        if (transaction is not null)
+            await transaction.CommitAsync(cancellationToken);
+
         return user.Id;
     }
 
     /// <summary>
-    /// Grants the SystemAdmin role to an account that was just created, or removes that account
-    /// again when the grant does not succeed: an account without the role the request asked for
-    /// would be a different account from the one the caller meant to create.
+    /// Grants the SystemAdmin role to the account created in the same transaction, creating the
+    /// role when it is missing. A grant that does not succeed throws, and the transaction rolls
+    /// the account back with it.
     /// </summary>
     private async Task GrantSystemAdminRoleAsync(AppUser user)
     {
@@ -340,38 +351,18 @@ public sealed class IdentityAuthService(
             {
                 var createdRole = await roles.CreateAsync(new IdentityRole(SystemAdminRole));
                 if (!createdRole.Succeeded && !await roles.RoleExistsAsync(SystemAdminRole))
-                {
-                    await RemoveAccountAsync(user);
                     throw new IdentityInvariantViolationException();
-                }
             }
 
             granted = await users.AddToRoleAsync(user, SystemAdminRole);
         }
         catch (Exception exception) when (exception is not OperationCanceledException and not IdentityInvariantViolationException)
         {
-            await RemoveAccountAsync(user);
             throw new IdentityInvariantViolationException(exception);
         }
 
         if (!granted.Succeeded)
-        {
-            await RemoveAccountAsync(user);
             throw new IdentityInvariantViolationException();
-        }
-    }
-
-    private async Task RemoveAccountAsync(AppUser user)
-    {
-        try
-        {
-            await users.DeleteAsync(user);
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            // The request fails either way; an operator has to clean up an account that stayed.
-            _ = exception;
-        }
     }
 
     public async Task UpdateUserAsync(string userId, UpdateIdentityAdminUserDto request, CancellationToken cancellationToken = default)
