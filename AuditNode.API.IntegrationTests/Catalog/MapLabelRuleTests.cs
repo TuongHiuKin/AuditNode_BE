@@ -20,7 +20,7 @@ public sealed class MapLabelRuleTests(AuditNodeWebApplicationFactory factory)
     : IClassFixture<AuditNodeWebApplicationFactory>
 {
     [Fact]
-    public async Task The_map_returns_only_shared_labels_to_a_granted_caller_and_all_labels_to_the_owner()
+    public async Task The_map_labels_follow_the_inventory_label_rule_for_a_caller_with_a_grant_and_for_the_owner()
     {
         var ownerId = NewUser("map-label-map-owner");
         var readerId = NewUser("map-label-map-reader");
@@ -49,7 +49,7 @@ public sealed class MapLabelRuleTests(AuditNodeWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task The_tree_returns_only_shared_labels_to_a_granted_caller_and_all_labels_to_the_owner()
+    public async Task The_tree_labels_follow_the_inventory_label_rule_for_a_caller_with_a_grant_and_for_the_owner()
     {
         var ownerId = NewUser("map-label-tree-owner");
         var readerId = NewUser("map-label-tree-reader");
@@ -82,7 +82,7 @@ public sealed class MapLabelRuleTests(AuditNodeWebApplicationFactory factory)
     [InlineData("tier")]
     [InlineData("gold")]
     [InlineData("tier:gold")]
-    public async Task The_map_labels_filter_uses_only_shared_labels_for_a_granted_caller(string filter)
+    public async Task The_map_labels_filter_follows_the_inventory_label_rule_for_a_caller_with_a_grant(string filter)
     {
         var ownerId = NewUser("map-label-map-filter-owner");
         var readerId = NewUser("map-label-map-filter-reader");
@@ -123,7 +123,7 @@ public sealed class MapLabelRuleTests(AuditNodeWebApplicationFactory factory)
     [InlineData("tier")]
     [InlineData("gold")]
     [InlineData("tier:gold")]
-    public async Task The_tree_labels_filter_uses_only_shared_labels_for_a_granted_caller(string filter)
+    public async Task The_tree_labels_filter_follows_the_inventory_label_rule_for_a_caller_with_a_grant(string filter)
     {
         var ownerId = NewUser("map-label-tree-filter-owner");
         var readerId = NewUser("map-label-tree-filter-reader");
@@ -163,7 +163,7 @@ public sealed class MapLabelRuleTests(AuditNodeWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task The_map_returns_two_live_grants_and_hides_a_revoked_or_an_expired_one()
+    public async Task The_map_labels_follow_the_inventory_label_rule_when_a_grant_is_no_longer_live()
     {
         var ownerId = NewUser("map-label-map-grants-owner");
         var bothReader = NewUser("map-label-map-grants-both");
@@ -227,7 +227,7 @@ public sealed class MapLabelRuleTests(AuditNodeWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task The_tree_returns_two_live_grants_and_hides_a_revoked_or_an_expired_one()
+    public async Task The_tree_labels_follow_the_inventory_label_rule_when_a_grant_is_no_longer_live()
     {
         var ownerId = NewUser("map-label-tree-grants-owner");
         var bothReader = NewUser("map-label-tree-grants-both");
@@ -291,7 +291,7 @@ public sealed class MapLabelRuleTests(AuditNodeWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task The_map_and_the_server_list_return_the_same_labels_to_a_granted_caller()
+    public async Task The_map_and_the_server_list_return_the_same_labels_to_a_caller_with_a_grant()
     {
         var ownerId = NewUser("map-label-same-owner");
         var readerId = NewUser("map-label-same-reader");
@@ -324,7 +324,7 @@ public sealed class MapLabelRuleTests(AuditNodeWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task Tree_paging_with_a_labels_filter_never_spends_a_page_on_a_datacenter_the_filter_emptied()
+    public async Task Tree_paging_with_a_labels_filter_leaves_no_empty_datacenter_page()
     {
         var ownerId = NewUser("map-label-paging-owner");
         var readerId = NewUser("map-label-paging-reader");
