@@ -612,6 +612,8 @@ public class TopologyRepository : ITopologyRepository
         if (scope is null) return [];
         var allowedServers = scope.ReadableServerIds;
         var allowedApps = scope.ReadableApplicationIds;
+        var sharedLabelIds = await SharedLabelIdsAsync(scope);
+        var labelFilter = labels is { Count: > 0 } ? labels : null;
         var query = _context.Datacenters.IgnoreQueryFilters()
             .Include(d => d.Servers)
                 .ThenInclude(s => s.PortMappings)
@@ -628,13 +630,29 @@ public class TopologyRepository : ITopologyRepository
             query = query.Where(d => d.Id == datacenterId.Value);
         }
 
-        if (labels != null && labels.Any())
+        if (labelFilter is not null)
         {
-            query = query.Where(d => d.Servers.Any(s => s.Labels.Any(l =>
-                labels.Contains(l.Key) || labels.Contains(l.Value) || labels.Contains(l.Key + ":" + l.Value))));
+            // A datacenter takes a page slot only through a server the caller may read that matches
+            // the filter on a label the caller may see; every condition sits in one Any, so a
+            // datacenter cannot come back with an empty server list.
+            var requested = labelFilter;
+            if (sharedLabelIds is null)
+            {
+                query = query.Where(d => d.Servers.Any(s => allowedServers.Contains(s.Id) && s.Labels.Any(l =>
+                    requested.Contains(l.Key) || requested.Contains(l.Value) || requested.Contains(l.Key + ":" + l.Value))));
+            }
+            else
+            {
+                var visibleLabelIds = sharedLabelIds;
+                query = query.Where(d => d.Servers.Any(s => allowedServers.Contains(s.Id) && s.Labels.Any(l =>
+                    visibleLabelIds.Contains(l.Id) &&
+                    (requested.Contains(l.Key) || requested.Contains(l.Value) || requested.Contains(l.Key + ":" + l.Value)))));
+            }
         }
 
         var datacenters = await query
+            .OrderBy(d => d.Name)
+            .ThenBy(d => d.Id)
             .Skip(skip)
             .Take(take)
             .ToListAsync();
@@ -645,15 +663,16 @@ public class TopologyRepository : ITopologyRepository
             Name = d.Name,
             Location = d.Location,
             Servers = d.Servers
-                .Where(s => allowedServers.Contains(s.Id) && (labels == null || !labels.Any() || s.Labels.Any(l =>
-                    labels.Contains(l.Key) || labels.Contains(l.Value) || labels.Contains(l.Key + ":" + l.Value))))
+                .Where(s => allowedServers.Contains(s.Id) && (labelFilter is null || s.Labels.Any(l =>
+                    (sharedLabelIds is null || sharedLabelIds.Contains(l.Id)) &&
+                    (labelFilter.Contains(l.Key) || labelFilter.Contains(l.Value) || labelFilter.Contains(l.Key + ":" + l.Value)))))
                 .Select(s => new ServerNodeDto
                 {
                     Id = s.Id,
                     ServerId = s.Id,
                     Hostname = s.Hostname,
                     IpAddress = s.IpAddress,
-                    Labels = s.Labels.Select(l => new LabelDto
+                    Labels = VisibleLabels(s.Labels, sharedLabelIds).Select(l => new LabelDto
                     {
                         Key = l.Key,
                         Value = l.Value
@@ -678,6 +697,7 @@ public class TopologyRepository : ITopologyRepository
         if (scope is null) return new();
         var allowedServers = scope.ReadableServerIds;
         var allowedApps = scope.ReadableApplicationIds;
+        var sharedLabelIds = await SharedLabelIdsAsync(scope);
         var serverQuery = _context.Servers.IgnoreQueryFilters()
             .Include(s => s.PortMappings)
                 .ThenInclude(pm => pm.Application)
@@ -699,8 +719,18 @@ public class TopologyRepository : ITopologyRepository
 
         if (labels != null && labels.Any())
         {
-            serverQuery = serverQuery.Where(s => s.Labels.Any(l =>
-                labels.Contains(l.Key) || labels.Contains(l.Value) || labels.Contains(l.Key + ":" + l.Value)));
+            var requested = labels;
+            if (sharedLabelIds is null)
+            {
+                serverQuery = serverQuery.Where(s => s.Labels.Any(l =>
+                    requested.Contains(l.Key) || requested.Contains(l.Value) || requested.Contains(l.Key + ":" + l.Value)));
+            }
+            else
+            {
+                var visibleLabelIds = sharedLabelIds;
+                serverQuery = serverQuery.Where(s => s.Labels.Any(l => visibleLabelIds.Contains(l.Id) &&
+                    (requested.Contains(l.Key) || requested.Contains(l.Value) || requested.Contains(l.Key + ":" + l.Value))));
+            }
         }
 
         var requestedLabelIds = LabelIdFilter.Normalize(labelIds);
@@ -708,9 +738,18 @@ public class TopologyRepository : ITopologyRepository
         {
             // Same cut as the `labels` filter above, made on the label identity: a server is
             // selected when it carries one of the ids and that label takes part in this read.
-            var filterableLabelIds = FilterableLabelIds(scope);
-            serverQuery = serverQuery.Where(s => s.Labels.Any(label =>
-                requestedLabelIds.Contains(label.Id) && filterableLabelIds.Contains(label.Id)));
+            if (sharedLabelIds is not null)
+            {
+                var visibleLabelIds = sharedLabelIds;
+                serverQuery = serverQuery.Where(s => s.Labels.Any(label =>
+                    requestedLabelIds.Contains(label.Id) && visibleLabelIds.Contains(label.Id)));
+            }
+            else
+            {
+                var filterableLabelIds = FilterableLabelIds(scope);
+                serverQuery = serverQuery.Where(s => s.Labels.Any(label =>
+                    requestedLabelIds.Contains(label.Id) && filterableLabelIds.Contains(label.Id)));
+            }
         }
 
         var servers = await serverQuery.ToListAsync();
@@ -850,7 +889,7 @@ public class TopologyRepository : ITopologyRepository
                 Hostname = s.Hostname,
                 IpAddress = s.IpAddress,
                 CanEdit = scope.EditableServerIds.Contains(s.Id),
-                Labels = s.Labels.Select(l => new LabelDto
+                Labels = VisibleLabels(s.Labels, sharedLabelIds).Select(l => new LabelDto
                 {
                     Key = l.Key,
                     Value = l.Value
@@ -911,6 +950,24 @@ public class TopologyRepository : ITopologyRepository
     }
 
     /// <summary>
+    /// The label ids the map and the tree may use for this caller, read once per request. The
+    /// owner's own graph needs no list: every label of the catalog takes part. A granted caller
+    /// gets the labels of the live grants they hold, the same set the inventory lists show.
+    /// </summary>
+    private async Task<Guid[]?> SharedLabelIdsAsync(OwnerGraphAccessDto scope) =>
+        scope.EffectivePermission == LabelEffectivePermission.Owner
+            ? null
+            : await FilterableLabelIds(scope).ToArrayAsync();
+
+    /// <summary>
+    /// The labels a server returns to this caller. The owner of the catalog gets every label; a
+    /// granted caller gets only the labels shared with them, so a server kept readable through one
+    /// shared label keeps that label and hides the rest.
+    /// </summary>
+    private static IEnumerable<Label> VisibleLabels(IEnumerable<Label> labels, Guid[]? sharedLabelIds) =>
+        sharedLabelIds is null ? labels : labels.Where(label => sharedLabelIds.Contains(label.Id));
+
+    /// <summary>
     /// The labels a labelIds filter may match on the map. The owner's own graph admits every label
     /// of the catalog; a granted view admits only the labels granted to the caller, so an ungranted
     /// id answers like an id that does not exist: no servers.
@@ -923,12 +980,16 @@ public class TopologyRepository : ITopologyRepository
                 .Select(label => label.Id);
         var actorUserId = _currentUser.UserId;
         var now = DateTime.UtcNow;
+        // The same live grant the inventory lists read (GlobalCatalogRepository.ActiveGrants): a
+        // revoked or expired grant and a share link grant are not grants of this caller.
         return _context.LabelGrants.IgnoreQueryFilters().AsNoTracking()
             .Where(grant => grant.OwnerUserId == scope.OwnerUserId &&
                             grant.GranteeUserId == actorUserId &&
                             grant.TokenHash == null &&
                             grant.RevokedAt == null &&
-                            (grant.ExpiresAt == null || grant.ExpiresAt > now))
+                            (grant.ExpiresAt == null || grant.ExpiresAt > now) &&
+                            grant.Label != null &&
+                            grant.Label.OwnerUserId == grant.OwnerUserId)
             .Select(grant => grant.LabelId);
     }
 
