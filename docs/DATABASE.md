@@ -169,6 +169,18 @@ History of probe status transitions, which is what answers "since when is it dow
 - `at` (TIMESTAMPTZ, NOT NULL) - *when the transition was observed*
 - Index `IX_probe_status_changes_port_mapping_id_at` on (`port_mapping_id`, `at`) for the per-port timeline.
 
+### `admin_audit_entries`
+Administrative audit log: one row per recorded change to an account or to another user's sharing.
+- `id` (UUID, PK)
+- `at` (TIMESTAMPTZ, NOT NULL) - *when the change was made, in UTC*
+- `actor_user_id`, `target_user_id` (VARCHAR(100), NOT NULL) - *account ids, with no foreign key to `app_users`*
+- `actor_username`, `target_username` (VARCHAR(256), NOT NULL) - *copies of the names taken from the identity store at the time of the change, so an entry outlives both accounts*
+- `action` (VARCHAR(64), NOT NULL) - *one of the names in `AdminAuditActions` (see [API.md](API.md))*
+- `details` (JSONB, nullable) - *a flat map of text to text; `NULL` for an action without details*
+- Index `IX_admin_audit_entries_at_id` on (`at`, `id`), both descending - *the order the log is read in*
+
+There is no foreign key to `app_users`: an entry outlives the accounts it names. Entries are kept without a time limit; no cleanup of old entries is decided or implemented.
+
 ### Runtime probe settings
 `RuntimeProbe` section, bound by `RuntimeProbeOptions`. The defaults live in code, so the section can stay empty and probing stays off.
 | Key | Default | Meaning |

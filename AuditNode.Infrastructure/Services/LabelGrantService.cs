@@ -1,6 +1,7 @@
 using System.Data;
 using AuditNode.Application.DTOs;
 using AuditNode.Application.Interfaces;
+using AuditNode.Domain.Constants;
 using AuditNode.Domain.Entities;
 using AuditNode.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
@@ -108,12 +109,28 @@ public sealed class LabelGrantService(
         try
         {
             await context.SaveChangesAsync(cancellationToken);
-            if (transaction is not null) await transaction.CommitAsync(cancellationToken);
         }
         catch (DbUpdateException)
         {
             return Conflict();
         }
+
+        // The grant and its audit entry share the transaction: the entry is saved here, before
+        // the commit, so a failed entry write leaves the grant uncommitted.
+        if (Recording(actorUserId, ownerUserId))
+        {
+            await AddGrantAuditEntryAsync(
+                AdminAuditActions.GrantCreated,
+                actorUserId,
+                ownerUserId,
+                LabelText(label!),
+                grant.GranteeUserId!,
+                request.Permission,
+                cancellationToken);
+            await context.SaveChangesAsync(cancellationToken);
+        }
+
+        if (transaction is not null) await transaction.CommitAsync(cancellationToken);
 
         logger.LogInformation(
             "Label user grant created. LabelId={LabelId} GrantId={GrantId} ReplacedExpiredGrantId={ReplacedExpiredGrantId} ActorUserId={ActorUserId} GranteeUserId={GranteeUserId} Permission={Permission}",
@@ -167,7 +184,17 @@ public sealed class LabelGrantService(
         grant.Version++;
         grant.UpdatedAt = timeProvider.GetUtcNow().UtcDateTime;
 
-        if (!await SaveMutationAsync(transaction, cancellationToken)) return Conflict();
+        Func<Task>? audit = Recording(actorUserId, ownerUserId)
+            ? () => AddGrantAuditEntryAsync(
+                AdminAuditActions.GrantUpdated,
+                actorUserId,
+                ownerUserId,
+                LabelText(label!),
+                grant.GranteeUserId!,
+                request.Permission,
+                cancellationToken)
+            : null;
+        if (!await SaveMutationAsync(transaction, cancellationToken, audit)) return Conflict();
         logger.LogInformation(
             "Label user grant updated. LabelId={LabelId} GrantId={GrantId} ActorUserId={ActorUserId} Permission={Permission}",
             labelId, grant.Id, actorUserId, grant.Permission);
@@ -199,7 +226,17 @@ public sealed class LabelGrantService(
         grant.UpdatedAt = grant.RevokedAt.Value;
         grant.Version++;
 
-        if (!await SaveMutationAsync(transaction, cancellationToken)) return Conflict();
+        Func<Task>? audit = Recording(actorUserId, ownerUserId)
+            ? () => AddGrantAuditEntryAsync(
+                AdminAuditActions.GrantRevoked,
+                actorUserId,
+                ownerUserId,
+                LabelText(label!),
+                grant.GranteeUserId!,
+                grant.Permission,
+                cancellationToken)
+            : null;
+        if (!await SaveMutationAsync(transaction, cancellationToken, audit)) return Conflict();
         logger.LogInformation(
             "Label user grant revoked. LabelId={LabelId} GrantId={GrantId} ActorUserId={ActorUserId}",
             labelId, grant.Id, actorUserId);
@@ -257,18 +294,70 @@ public sealed class LabelGrantService(
 
     private async Task<bool> SaveMutationAsync(
         IDbContextTransaction? transaction,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<Task>? recordAudit = null)
     {
         try
         {
             await context.SaveChangesAsync(cancellationToken);
-            if (transaction is not null) await transaction.CommitAsync(cancellationToken);
-            return true;
         }
         catch (DbUpdateException)
         {
             return false;
         }
+
+        // The audit entry is written only once the change itself was accepted, and a failed write
+        // throws before the commit: the change and its entry are stored together or not at all.
+        if (recordAudit is not null)
+        {
+            await recordAudit();
+            await context.SaveChangesAsync(cancellationToken);
+        }
+
+        if (transaction is not null) await transaction.CommitAsync(cancellationToken);
+        return true;
+    }
+
+    /// <summary>
+    /// Only a change an administrator makes in another user's catalog is recorded; an owner
+    /// managing the own sharing is not.
+    /// </summary>
+    private static bool Recording(string actorUserId, string ownerUserId) =>
+        !string.Equals(actorUserId, ownerUserId, StringComparison.Ordinal);
+
+    private static string LabelText(Label label) => $"{label.Key}:{label.Value}";
+
+    /// <summary>
+    /// Builds the audit entry for a grant change and adds it to the open context. The two names
+    /// come from the identity store; the target is the owner of the catalog the grant belongs to.
+    /// </summary>
+    private async Task AddGrantAuditEntryAsync(
+        string action,
+        string actorUserId,
+        string ownerUserId,
+        string labelText,
+        string granteeUserId,
+        string permission,
+        CancellationToken cancellationToken)
+    {
+        var actor = await identities.GetUserAsync(actorUserId, cancellationToken);
+        var owner = await identities.GetUserAsync(ownerUserId, cancellationToken);
+        var grantee = await identities.GetUserAsync(granteeUserId, cancellationToken);
+
+        AdminAuditWriter.Add(
+            context,
+            timeProvider.GetUtcNow().UtcDateTime,
+            action,
+            actorUserId,
+            actor?.Username ?? actorUserId,
+            ownerUserId,
+            owner?.Username ?? ownerUserId,
+            new Dictionary<string, string>
+            {
+                ["label"] = labelText,
+                ["grantee"] = grantee?.Username ?? granteeUserId,
+                ["permission"] = permission,
+            });
     }
 
     private async Task<IDbContextTransaction?> BeginMutationAsync(CancellationToken cancellationToken) =>

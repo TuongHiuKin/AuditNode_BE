@@ -1,9 +1,11 @@
+using System.Text.Json;
 using AuditNode.Domain.Constants;
 using AuditNode.Domain.Entities;
 using AuditNode.Infrastructure.Identity;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
 using AppEntity = AuditNode.Domain.Entities.Application;
 
 namespace AuditNode.Infrastructure.Data;
@@ -29,6 +31,7 @@ public class AuditDbContext(DbContextOptions<AuditDbContext> options)
     public DbSet<ExternalService> ExternalServices => Set<ExternalService>();
     public DbSet<ProbeResult> ProbeResults => Set<ProbeResult>();
     public DbSet<ProbeStatusChange> ProbeStatusChanges => Set<ProbeStatusChange>();
+    public DbSet<AdminAuditEntry> AdminAuditEntries => Set<AdminAuditEntry>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -300,6 +303,30 @@ public class AuditDbContext(DbContextOptions<AuditDbContext> options)
                 .HasForeignKey(e => e.PortMappingId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
+        modelBuilder.Entity<AdminAuditEntry>(entity =>
+        {
+            entity.ToTable("admin_audit_entries");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).HasColumnName("id");
+            entity.Property(e => e.At).HasColumnName("at").IsRequired();
+            entity.Property(e => e.ActorUserId).HasColumnName("actor_user_id").HasMaxLength(100).IsRequired();
+            entity.Property(e => e.ActorUsername).HasColumnName("actor_username").HasMaxLength(256).IsRequired();
+            entity.Property(e => e.Action).HasColumnName("action").HasMaxLength(64).IsRequired();
+            entity.Property(e => e.TargetUserId).HasColumnName("target_user_id").HasMaxLength(100).IsRequired();
+            entity.Property(e => e.TargetUsername).HasColumnName("target_username").HasMaxLength(256).IsRequired();
+            // A flat text-to-text map stored as jsonb; NULL when the action carries no details.
+            entity.Property(e => e.Details).HasColumnName("details").HasColumnType("jsonb")
+                .HasConversion(
+                    value => value == null ? null : JsonSerializer.Serialize(value, (JsonSerializerOptions?)null),
+                    value => value == null ? null : JsonSerializer.Deserialize<Dictionary<string, string>>(value, (JsonSerializerOptions?)null))
+                .Metadata.SetValueComparer(new ValueComparer<Dictionary<string, string>?>(
+                    (left, right) => left == null ? right == null : right != null && left.Count == right.Count && !left.Except(right).Any(),
+                    value => value == null ? 0 : value.Aggregate(0, (hash, pair) => HashCode.Combine(hash, pair.Key, pair.Value)),
+                    value => value == null ? null : new Dictionary<string, string>(value, StringComparer.Ordinal)));
+            // The log is read newest first, so the index carries both sort keys in that order.
+            entity.HasIndex(e => new { e.At, e.Id }).IsDescending(true, true);
+        });
+
         modelBuilder.Entity<AppDependency>(entity =>
         {
             entity.ToTable("app_dependencies");
