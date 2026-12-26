@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using AuditNode.Application.DTOs;
 using AuditNode.Application.Interfaces;
+using AuditNode.Domain.Constants;
 using AuditNode.Domain.Entities;
 using AuditNode.Infrastructure.Identity;
 using AuditNode.Infrastructure.Security;
@@ -25,7 +26,8 @@ public sealed class IdentityAuthService(
     ISystemAdminMutationLock systemAdminLock,
     SignInThrottle throttle,
     AuditNode.Infrastructure.Data.AuditDbContext dbContext,
-    ICurrentUserService currentUser) : IIdentityAuthService, IIdentityAdminService
+    ICurrentUserService currentUser,
+    TimeProvider? timeProvider = null) : IIdentityAuthService, IIdentityAdminService
 {
     public const string SystemAdminRole = "SystemAdmin";
 
@@ -262,6 +264,7 @@ public sealed class IdentityAuthService(
         systemAdminLock.ExecuteAsync(async _ =>
         {
             var user = await users.FindByIdAsync(userId) ?? throw new IdentityAuthenticationException();
+            var wasDisabled = user.IsDisabled;
 
             if (!enabled)
             {
@@ -286,6 +289,18 @@ public sealed class IdentityAuthService(
                 throw new IdentityInvariantViolationException();
 
             await refreshTokens.RevokeAllForUserAsync(user.Id, cancellationToken);
+
+            // An account already in the wanted state keeps the effect above but records nothing:
+            // only a change leaves an entry.
+            if (wasDisabled != !enabled)
+            {
+                await RecordAsync(
+                    enabled ? AdminAuditActions.UserUnlocked : AdminAuditActions.UserLocked,
+                    user.Id,
+                    user.UserName ?? string.Empty,
+                    details: null,
+                    cancellationToken);
+            }
         }, cancellationToken);
 
     public async Task<string> CreateUserAsync(CreateIdentityAdminUserDto request, CancellationToken cancellationToken = default)
@@ -331,6 +346,13 @@ public sealed class IdentityAuthService(
         if (request.SystemAdmin)
             await GrantSystemAdminRoleAsync(user);
 
+        await RecordAsync(
+            AdminAuditActions.UserCreated,
+            user.Id,
+            user.UserName ?? string.Empty,
+            new Dictionary<string, string> { ["role"] = request.SystemAdmin ? "admin" : "user" },
+            cancellationToken);
+
         if (transaction is not null)
             await transaction.CommitAsync(cancellationToken);
 
@@ -368,6 +390,14 @@ public sealed class IdentityAuthService(
     public async Task UpdateUserAsync(string userId, UpdateIdentityAdminUserDto request, CancellationToken cancellationToken = default)
     {
         var user = await users.FindByIdAsync(userId) ?? throw new IdentityAuthenticationException();
+        var usernameBefore = user.UserName ?? string.Empty;
+        var emailBefore = user.Email ?? string.Empty;
+
+        // The edit and its audit entry share one transaction: assigning the fields alone did not
+        // need one, but the entry has to be stored with the change or not at all.
+        await using var transaction = dbContext.Database.IsRelational()
+            ? await dbContext.Database.BeginTransactionAsync(cancellationToken)
+            : null;
 
         // Assign the fields and save once. SetUserNameAsync and SetEmailAsync both rotate the
         // security stamp, which would end the account's session on an edit that is not a sign-out;
@@ -387,12 +417,37 @@ public sealed class IdentityAuthService(
             throw new IdentityConflictException(IdentityConflictReason.IdentityExists);
         }
 
-        if (updated.Succeeded) return;
+        if (!updated.Succeeded)
+        {
+            if (updated.Errors.Any(error => error.Code.StartsWith("Duplicate", StringComparison.Ordinal)))
+                throw new IdentityConflictException(IdentityConflictReason.IdentityExists);
 
-        if (updated.Errors.Any(error => error.Code.StartsWith("Duplicate", StringComparison.Ordinal)))
-            throw new IdentityConflictException(IdentityConflictReason.IdentityExists);
+            throw new IdentityValidationException(GroupByIdentityError(updated.Errors));
+        }
 
-        throw new IdentityValidationException(GroupByIdentityError(updated.Errors));
+        var nameChanged = !string.Equals(usernameBefore, request.Username, StringComparison.Ordinal);
+        var emailChanged = !string.Equals(emailBefore, request.Email, StringComparison.Ordinal);
+        if (nameChanged || emailChanged)
+        {
+            var details = new Dictionary<string, string>(StringComparer.Ordinal);
+            if (nameChanged)
+            {
+                details["usernameFrom"] = usernameBefore;
+                details["usernameTo"] = request.Username;
+            }
+            if (emailChanged) details["emailChanged"] = "true";
+
+            // The stored target name is the one held before the edit; the new name is in details.
+            await RecordAsync(
+                AdminAuditActions.UserUpdated,
+                user.Id,
+                usernameBefore,
+                details,
+                cancellationToken);
+        }
+
+        if (transaction is not null)
+            await transaction.CommitAsync(cancellationToken);
     }
 
     public Task SetSystemAdminAsync(string userId, bool enabled, CancellationToken cancellationToken = default) =>
@@ -420,12 +475,20 @@ public sealed class IdentityAuthService(
             // the stamp covers the access token; revoking the family covers renewal.
             await users.UpdateSecurityStampAsync(user);
             await refreshTokens.RevokeAllForUserAsync(user.Id, cancellationToken);
+
+            await RecordAsync(
+                enabled ? AdminAuditActions.AdminGranted : AdminAuditActions.AdminRevoked,
+                user.Id,
+                user.UserName ?? string.Empty,
+                details: null,
+                cancellationToken);
         }, cancellationToken);
 
     public async Task DeleteUserAsync(string userId, CancellationToken cancellationToken = default) =>
         await systemAdminLock.ExecuteAsync(async _ =>
         {
             var user = await users.FindByIdAsync(userId) ?? throw new IdentityAuthenticationException();
+            var username = user.UserName ?? string.Empty;
             RefuseSelfAction(userId);
 
             var isAdmin = await users.IsInRoleAsync(user, SystemAdminRole);
@@ -447,6 +510,13 @@ public sealed class IdentityAuthService(
             // The identity row is gone, so no stamp check can run for its tokens. Revoke the
             // refresh rows explicitly, otherwise a session outlives the account it belongs to.
             await refreshTokens.RevokeAllForUserAsync(userId, cancellationToken);
+
+            await RecordAsync(
+                AdminAuditActions.UserDeleted,
+                userId,
+                username,
+                details: null,
+                cancellationToken);
         }, cancellationToken);
 
     public async Task<IdentityAdminUserDto?> GetUserAsync(string userId, CancellationToken cancellationToken = default)
@@ -460,6 +530,34 @@ public sealed class IdentityAuthService(
             user.Email,
             IsEnabled(user),
             await users.IsInRoleAsync(user, SystemAdminRole));
+    }
+
+    /// <summary>
+    /// Builds the audit entry for a completed change and saves it on the same context, so it is
+    /// committed or rolled back with the change. The actor's name is read from the identity store
+    /// rather than from the token, so it is the name the store holds when the change is made.
+    /// </summary>
+    private async Task RecordAsync(
+        string action,
+        string targetUserId,
+        string targetUsername,
+        IReadOnlyDictionary<string, string>? details,
+        CancellationToken cancellationToken)
+    {
+        var actorUserId = currentUser.UserId ?? string.Empty;
+        var actor = string.IsNullOrWhiteSpace(actorUserId) ? null : await users.FindByIdAsync(actorUserId);
+
+        AdminAuditWriter.Add(
+            dbContext,
+            (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime,
+            action,
+            actorUserId,
+            actor?.UserName ?? string.Empty,
+            targetUserId,
+            targetUsername,
+            details);
+
+        await dbContext.SaveChangesAsync(cancellationToken);
     }
 
     /// <summary>

@@ -133,6 +133,7 @@ Every transition is pushed to the permitted connections as `probeStatusChanged` 
 | GET | `/api/v1/admin/users/{ownerUserId}/catalog` | SystemAdmin | **Read-only** snapshot of another user's servers, applications, external services, dependencies, and labels |
 | GET/POST | `/api/v1/admin/users/{ownerUserId}/grants?labelId={labelId}` | SystemAdmin | Lists or creates Viewer/Editor grants on that user's behalf |
 | PUT/DELETE | `/api/v1/admin/users/{ownerUserId}/grants/{grantId}?labelId={labelId}` | SystemAdmin | Changes or revokes a grant; optimistic version conflicts return 409 |
+| GET | `/api/v1/admin/audit-log` | SystemAdmin | Newest-first administrative audit log; query `first` (default 0), `max` (default 50, 1 to 100), `action`, `user` |
 
 The catalog route declares **only `[HttpGet]`**. There is no write verb on it, and an integration test asserts that POST, PUT, and DELETE cannot change a single row. An administrator can therefore see what a user recorded and repair that user's sharing, without ever gaining a path to modify the user's catalog data. A non-administrator receives 403 on every route above.
 
@@ -164,6 +165,19 @@ Every 409 from this controller carries a stable `code` beside the `error` senten
 | `protected` | The emergency bootstrap account cannot be modified through AuditNode |
 
 Edits and creates record the same audit scope as the other mutations (`ActorUserId`, `TargetUserId`, `Action`, `CorrelationId`); no log line carries a password or an email address.
+
+#### Administrative audit log
+
+Every change an administrator makes to an account or to another user's sharing leaves one entry in `admin_audit_entries`. `GET /api/v1/admin/audit-log` returns them newest first (`at`, then `id`) as an array of `{ id, at, actorUserId, actorUsername, action, targetUserId, targetUsername, details }`; `details` is `null` for an action that carries none. Query parameters: `first` (default 0), `max` (default 50, 1 to 100), `action` (one of the names below; anything else is 400) and `user` (a case-insensitive part of the actor's or the target's name, where `%` and `_` are ordinary characters). Out-of-range paging values answer 400, a user without the role answers 403, and a request without a token answers 401. The route declares only `[HttpGet]`, so POST, PUT, PATCH and DELETE change nothing.
+
+| `action` | `details` |
+|---|---|
+| `user_created` | `role`: `user` or `admin` |
+| `user_updated` | `usernameFrom` and `usernameTo` when the name changed; `emailChanged`: `true` when the address changed; the stored target name is the name held before the edit |
+| `user_locked`, `user_unlocked`, `admin_granted`, `admin_revoked`, `user_deleted` | none |
+| `grant_created`, `grant_updated`, `grant_revoked` | `label` (`key:value`), `grantee` (username), `permission` (`viewer` or `editor`); the target is the owner of the catalog |
+
+The two user names are copies read from the identity store when the change is made, not claims from the token, and there is no foreign key to `app_users`: an entry stays readable after the account is renamed or deleted. An entry is written in the same transaction as the change it records, so both are stored or neither is. A refused change and a change without effect write no entry. Grants are recorded only when an administrator changes another user's sharing; an owner sharing the own label, registration, sign-in and the bootstrap account are not recorded. No entry stores a password, a token or an email address: an edited address is recorded as `emailChanged: true` only.
 
 ### Inventory import, export, and errors
 
