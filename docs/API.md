@@ -134,6 +134,7 @@ Every transition is pushed to the permitted connections as `probeStatusChanged` 
 | GET/POST | `/api/v1/admin/users/{ownerUserId}/grants?labelId={labelId}` | SystemAdmin | Lists or creates Viewer/Editor grants on that user's behalf |
 | PUT/DELETE | `/api/v1/admin/users/{ownerUserId}/grants/{grantId}?labelId={labelId}` | SystemAdmin | Changes or revokes a grant; optimistic version conflicts return 409 |
 | GET | `/api/v1/admin/audit-log` | SystemAdmin | Newest-first administrative audit log; query `first` (default 0), `max` (default 50, 1 to 100), `action`, `user` |
+| GET | `/api/v1/admin/overview` | SystemAdmin | Figures of the whole installation for the Overview page; counts only |
 
 The catalog route declares **only `[HttpGet]`**. There is no write verb on it, and an integration test asserts that POST, PUT, and DELETE cannot change a single row. An administrator can therefore see what a user recorded and repair that user's sharing, without ever gaining a path to modify the user's catalog data. A non-administrator receives 403 on every route above.
 
@@ -178,6 +179,14 @@ Every change an administrator makes to an account or to another user's sharing l
 | `grant_created`, `grant_updated`, `grant_revoked` | `label` (`key:value`), `grantee` (username), `permission` (`viewer` or `editor`); the target is the owner of the catalog |
 
 The two user names are copies read from the identity store when the change is made, not claims from the token, and there is no foreign key to `app_users`: an entry stays readable after the account is renamed or deleted. An entry is written in the same transaction as the change it records, so both are stored or neither is. A refused change and a change without effect write no entry. Grants are recorded only when an administrator changes another user's sharing; an owner sharing the own label, registration, sign-in and the bootstrap account are not recorded. No entry stores a password, a token or an email address: an edited address is recorded as `emailChanged: true` only.
+
+#### Installation overview
+
+`GET /api/v1/admin/overview` gives the general figures of the installation in one answer: `{ users: { total, administrators, locked }, catalog: { datacenters, servers, applications, externalServices, dependencies }, ports: { total, monitored, up, down, unknown }, generatedAt }`.
+
+Every figure covers all owners. `users.total` counts every account; `users.administrators` counts the holders of the `SystemAdmin` role, locked ones included; `users.locked` counts the accounts disabled by an administrator (failed sign-in throttling does not count). `catalog` counts the rows of each table. `ports.total` counts every port mapping; `ports.monitored` counts the ones with `probe_enabled`; `ports.up`, `ports.down` and `ports.unknown` split exactly those monitored ports by their latest probe result, and a monitored port without a result yet is `unknown`, so `up + down + unknown = monitored`. A port whose monitoring is switched off counts in `total` only, even when it carries an old result. `generatedAt` says when the answer was generated.
+
+The answer carries figures only: no name, address, label or identifier of the rows counted. The figures are counted in the database with a fixed number of queries. The route declares only `[HttpGet]`, so POST, PUT, PATCH and DELETE change nothing; a user without the role answers 403, and a request without a token answers 401.
 
 ### Inventory import, export, and errors
 
