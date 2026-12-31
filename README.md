@@ -67,7 +67,7 @@ The PostgreSQL transaction, concurrency, constraint, and migration tests are mar
 | Component | Version | Purpose |
 |-----------|---------|---------|
 | .NET SDK | 10.0 | Runtime framework |
-| C# | 13 | Language |
+| C# | 14 | Language |
 | Entity Framework Core | 10.0.x | ORM |
 | Npgsql | - | PostgreSQL provider |
 | PostgreSQL | - | Data persistence |
@@ -107,8 +107,8 @@ AuditNode.Backend/
 3. **Review Database Rollout** in [docs/DATABASE.md](docs/DATABASE.md). Do not apply pending migrations or view SQL to a live database without backup/backfill checks and approval.
 4. **Run Application**:
    ```bash
-   dotnet build
-   dotnet run
+   dotnet build AuditNode.slnx
+   dotnet run --project AuditNode.API
    ```
 
 ---
@@ -154,13 +154,15 @@ For detailed information, please refer to the following:
 - **Live Status Channel**: The SignalR hub at `/api/v1/probe-status/hub` pushes each status change and closes a connection whose session has ended.
 - **Migrations at Startup**: `--migrate-only` applies the migrations and exits, and without it the API refuses to start while the database schema is behind the code.
 - **Refresh-token Cleanup**: A background service deletes the refresh tokens that expired longer ago than `Identity:RefreshTokenCleanup:Retention`, every `Identity:RefreshTokenCleanup:Interval`.
+- **Administrative Audit Log**: Every change an administrator makes to an account or to another user's sharing leaves one entry, and `GET /api/v1/admin/audit-log` returns them newest first to a `SystemAdmin`.
+- **Installation Overview**: `GET /api/v1/admin/overview` gives a `SystemAdmin` the user, catalog and port figures of the whole installation as counts only.
 
 ## 🛠️ Next Steps
 
-- **Audit Logging**: Implement a comprehensive audit trail for infrastructure changes.
+- **Catalog Audit Trail**: Record the changes owners and editors make to servers, applications and dependencies; the administrative audit log covers accounts and sharing only.
 - **Reporting**: Exportable PDF reports for G1/G3 inventory compliance (Excel/CSV export has shipped).
 
 ---
 
-**Last Updated:** December 23, 2026
+**Last Updated:** December 29, 2026
 **Maintainer:** Lead Architect & DevOps Team
