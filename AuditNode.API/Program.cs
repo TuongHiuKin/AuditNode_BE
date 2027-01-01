@@ -399,6 +399,7 @@ builder.Services.AddScoped<IDependencyService, AuditNode.Infrastructure.Services
 builder.Services.AddScoped<IExternalServiceService, ExternalServiceService>();
 builder.Services.AddScoped<ITopologyCommandService, TopologyCommandService>();
 builder.Services.AddScoped<IInventoryImportService, AuditNode.Infrastructure.Services.InventoryImportService>();
+builder.Services.AddScoped<IProjectScanService, AuditNode.Infrastructure.Services.ProjectScanService>();
 builder.Services.AddScoped<IInventorySearchService, AuditNode.Infrastructure.Services.InventorySearchService>();
 builder.Services.AddScoped<ILabelCatalogService, LabelCatalogService>();
 builder.Services.AddScoped<IShareCatalogService, ShareCatalogService>();
