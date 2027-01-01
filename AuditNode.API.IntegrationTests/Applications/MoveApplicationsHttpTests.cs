@@ -427,4 +427,90 @@ public sealed class MoveApplicationsHttpTests(AuditNodeWebApplicationFactory fac
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await ReadMappingAsync(factory, catalog.MappingOneId)).ServerId.Should().Be(catalog.SourceOneId);
     }
+
+    // ---------------- Preview rights ----------------
+
+    [Fact]
+    public async Task Preview_by_an_editor_without_edit_rights_on_the_target_server_is_forbidden()
+    {
+        var catalog = await SeedCatalogAsync(factory);
+        var editor = NewUser("preview-editor-target");
+        await GrantBusinessLabelAsync(
+            factory, catalog.Owner, editor, LabelGrantPermissions.Editor,
+            [catalog.AppOneId], [catalog.SourceOneId]);
+        await GrantBusinessLabelAsync(
+            factory, catalog.Owner, editor, LabelGrantPermissions.Viewer,
+            [], [catalog.TargetId]);
+        var versionBefore = await ReadVersionAsync(factory, catalog.Owner);
+        using var client = await ClientAsync(factory, editor);
+
+        var response = await client.PostAsJsonAsync(
+            Preview, Body(catalog.TargetId, Item(catalog.MappingOneId, 9081)));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        await AssertBodyNamesNoServerAsync(response, catalog);
+        var stored = await ReadMappingAsync(factory, catalog.MappingOneId);
+        stored.ServerId.Should().Be(catalog.SourceOneId);
+        stored.PortNumber.Should().Be(PortOne);
+        (await ReadVersionAsync(factory, catalog.Owner)).Should().Be(versionBefore);
+    }
+
+    [Fact]
+    public async Task Preview_by_an_editor_without_edit_rights_on_the_source_server_is_forbidden()
+    {
+        var catalog = await SeedCatalogAsync(factory);
+        var editor = NewUser("preview-editor-source");
+        await GrantBusinessLabelAsync(
+            factory, catalog.Owner, editor, LabelGrantPermissions.Editor,
+            [catalog.AppOneId], [catalog.TargetId]);
+        await GrantBusinessLabelAsync(
+            factory, catalog.Owner, editor, LabelGrantPermissions.Viewer,
+            [], [catalog.SourceOneId]);
+        var versionBefore = await ReadVersionAsync(factory, catalog.Owner);
+        using var client = await ClientAsync(factory, editor);
+
+        var response = await client.PostAsJsonAsync(
+            Preview, Body(catalog.TargetId, Item(catalog.MappingOneId, 9081)));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        await AssertBodyNamesNoServerAsync(response, catalog);
+        var stored = await ReadMappingAsync(factory, catalog.MappingOneId);
+        stored.ServerId.Should().Be(catalog.SourceOneId);
+        stored.PortNumber.Should().Be(PortOne);
+        (await ReadVersionAsync(factory, catalog.Owner)).Should().Be(versionBefore);
+    }
+
+    [Fact]
+    public async Task Preview_by_a_viewer_grant_is_forbidden()
+    {
+        var catalog = await SeedCatalogAsync(factory);
+        var viewer = NewUser("preview-viewer");
+        await GrantBusinessLabelAsync(
+            factory, catalog.Owner, viewer, LabelGrantPermissions.Viewer,
+            [catalog.AppOneId], [catalog.SourceOneId, catalog.TargetId]);
+        var versionBefore = await ReadVersionAsync(factory, catalog.Owner);
+        using var client = await ClientAsync(factory, viewer);
+
+        var response = await client.PostAsJsonAsync(
+            Preview, Body(catalog.TargetId, Item(catalog.MappingOneId)));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        await AssertBodyNamesNoServerAsync(response, catalog);
+        var stored = await ReadMappingAsync(factory, catalog.MappingOneId);
+        stored.ServerId.Should().Be(catalog.SourceOneId);
+        stored.PortNumber.Should().Be(PortOne);
+        (await ReadVersionAsync(factory, catalog.Owner)).Should().Be(versionBefore);
+    }
+
+    /// <summary>A refused preview carries no server name or identifier in its body.</summary>
+    private static async Task AssertBodyNamesNoServerAsync(HttpResponseMessage response, MoveCatalog catalog)
+    {
+        var body = await response.Content.ReadAsStringAsync();
+        body.Should().NotContain(SourceOneHostname);
+        body.Should().NotContain(SourceTwoHostname);
+        body.Should().NotContain(TargetHostname);
+        body.Should().NotContain(catalog.SourceOneId.ToString());
+        body.Should().NotContain(catalog.SourceTwoId.ToString());
+        body.Should().NotContain(catalog.TargetId.ToString());
+    }
 }
