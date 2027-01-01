@@ -215,6 +215,7 @@ public class ProjectScanService : IProjectScanService
 
         var appsByCode = new Dictionary<string, AppEntity>(StringComparer.OrdinalIgnoreCase);
         foreach (var app in ownerApps) appsByCode.TryAdd(app.AppCode.Trim(), app);
+        var appsById = ownerApps.ToDictionary(app => app.Id);
 
         var labelsById = projectLabels.ToDictionary(label => label.Id, label => label.Value.Trim());
         var projectValuesByApp = new Dictionary<Guid, List<string>>();
@@ -271,14 +272,14 @@ public class ProjectScanService : IProjectScanService
             AppEntity appEntity;
             string appState;
             string? appMessage = null;
-            var appName = appCode;
+            var appName = serviceName;
             var needsProjectLabel = false;
 
             if (existingApp is null)
             {
                 appEntity = new AppEntity
                 {
-                    Id = Guid.NewGuid(), OwnerUserId = actor, AppCode = appCode, AppName = appCode,
+                    Id = Guid.NewGuid(), OwnerUserId = actor, AppCode = appCode, AppName = serviceName,
                     OwnerTeam = ownerTeam, Risk = "LOW", Icon = string.Empty, TechStack = string.Empty
                 };
                 plan.NewApplications.Add(appEntity);
@@ -359,7 +360,10 @@ public class ProjectScanService : IProjectScanService
                     else
                     {
                         portState = ProjectScanStates.Conflict;
-                        message = $"Port {number} is already assigned to another application.";
+                        var holder = appsById.GetValueOrDefault(existingPort.AppId);
+                        message = holder is null
+                            ? $"Port {number} is already assigned to another application."
+                            : $"Port {number} is already assigned to {holder.AppCode.Trim()}.";
                         hasConflict = true;
                     }
                 }
@@ -466,7 +470,6 @@ public class ProjectScanService : IProjectScanService
                     .Any(value => value.Equals(project, StringComparison.OrdinalIgnoreCase)))
                 .Select(app => app.Id)
                 .ToHashSet();
-            var appsById = ownerApps.ToDictionary(app => app.Id);
             foreach (var port in existingPorts.Where(port => projectAppIds.Contains(port.AppId)))
             {
                 var storedApp = appsById[port.AppId];
