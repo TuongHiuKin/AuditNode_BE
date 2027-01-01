@@ -1,4 +1,5 @@
 using AuditNode.API.Errors;
+using AuditNode.API.Filters;
 using AuditNode.Application.DTOs;
 using AuditNode.Application.Interfaces;
 using Microsoft.AspNetCore.Authorization;
@@ -10,8 +11,12 @@ namespace AuditNode.API.Controllers;
 [Authorize]
 [ApiController]
 [Route("api/v1/inventory")]
+[ScanRequestBodyLimit]
 public class InventoryScanController : ControllerBase
 {
+    /// <summary>Largest accepted scan body; 5000 normal rows fit inside it.</summary>
+    public const long MaxScanBytes = 2 * 1024 * 1024;
+
     private readonly IProjectScanService _scanService;
 
     public InventoryScanController(IProjectScanService scanService)
@@ -20,9 +25,11 @@ public class InventoryScanController : ControllerBase
     }
 
     [HttpPost("scan/preview")]
+    [RequestSizeLimit(MaxScanBytes)]
     [EnableRateLimiting("inventory-import")]
     [ProducesResponseType(typeof(ProjectScanAnswerDto), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status413PayloadTooLarge)]
     public async Task<IActionResult> Preview(
         [FromBody] ProjectScanRequestDto request, CancellationToken cancellationToken)
     {
@@ -31,10 +38,12 @@ public class InventoryScanController : ControllerBase
     }
 
     [HttpPost("scan")]
+    [RequestSizeLimit(MaxScanBytes)]
     [EnableRateLimiting("inventory-import")]
     [ProducesResponseType(typeof(ProjectScanAnswerDto), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status413PayloadTooLarge)]
     public async Task<IActionResult> Apply(
         [FromBody] ProjectScanRequestDto request, CancellationToken cancellationToken)
     {

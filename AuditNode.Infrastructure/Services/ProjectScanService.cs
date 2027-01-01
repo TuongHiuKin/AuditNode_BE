@@ -9,6 +9,7 @@ using AuditNode.Infrastructure.Runtime;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging;
+using Npgsql;
 using AppEntity = AuditNode.Domain.Entities.Application;
 
 namespace AuditNode.Infrastructure.Services;
@@ -70,40 +71,85 @@ public class ProjectScanService : IProjectScanService
             return new(ProjectScanStatus.Success, previewPlan.Answer);
         }
 
+        for (var attempt = 0; ; attempt++)
+        {
+            var outcome = await TryApplyAsync(actor, request, cancellationToken);
+            if (outcome.Retry && attempt == 0) continue;
+            if (outcome.Retry) return new(ProjectScanStatus.Conflict, outcome.Answer);
+            return outcome.Result!;
+        }
+    }
+
+    private async Task<ApplyOutcome> TryApplyAsync(
+        string actor, ProjectScanRequestDto request, CancellationToken cancellationToken)
+    {
         IDbContextTransaction? transaction = null;
-        if (_context.Database.IsRelational())
-            transaction = await _context.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
+        ScanPlan? plan = null;
         try
         {
+            if (_context.Database.IsRelational())
+                transaction = await _context.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
             var ownerState = await LockOwnerStateAsync(actor, cancellationToken);
-            var plan = await BuildPlanAsync(actor, request, apply: true, cancellationToken);
+            plan = await BuildPlanAsync(actor, request, apply: true, cancellationToken);
             if (plan.Error is not null)
             {
-                if (transaction is not null) await transaction.RollbackAsync(cancellationToken);
-                return new(ProjectScanStatus.Invalid, Error: plan.Error);
+                await RollbackAsync(transaction);
+                return ApplyOutcome.Done(new(ProjectScanStatus.Invalid, Error: plan.Error));
             }
             if (plan.Answer is null || !plan.Answer.CanApply)
             {
-                if (transaction is not null) await transaction.RollbackAsync(cancellationToken);
-                return new(ProjectScanStatus.Conflict, plan.Answer);
+                await RollbackAsync(transaction);
+                return ApplyOutcome.Done(new(ProjectScanStatus.Conflict, plan.Answer));
             }
 
             await PersistAsync(actor, plan, ownerState, cancellationToken);
             if (transaction is not null) await transaction.CommitAsync(cancellationToken);
-            return new(ProjectScanStatus.Success, plan.Answer);
+            return ApplyOutcome.Done(new(ProjectScanStatus.Success, plan.Answer));
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            await RollbackAsync(transaction);
+            _context.ChangeTracker.Clear();
+            throw;
+        }
+        catch (DbUpdateException exception) when (IsUniqueViolation(exception))
+        {
+            await RollbackAsync(transaction);
+            _context.ChangeTracker.Clear();
+            _logger.LogWarning(exception, "Project scan conflicted with a concurrent catalog change.");
+            var answer = plan?.Answer ?? new ProjectScanAnswerDto();
+            answer.CanApply = false;
+            return ApplyOutcome.RetryWith(answer);
         }
         catch (Exception exception)
         {
-            if (transaction is not null) await transaction.RollbackAsync(cancellationToken);
+            await RollbackAsync(transaction);
             _context.ChangeTracker.Clear();
             _logger.LogError(exception, "Project scan could not be applied.");
-            return new(ProjectScanStatus.Failed, Error: "The project scan could not be saved.");
+            return ApplyOutcome.Done(new(ProjectScanStatus.Failed, Error: "The project scan could not be saved."));
         }
         finally
         {
             if (transaction is not null) await transaction.DisposeAsync();
         }
     }
+
+    /// <summary>Rolls back on a fresh token so a cancelled request still releases the transaction.</summary>
+    private static async Task RollbackAsync(IDbContextTransaction? transaction)
+    {
+        if (transaction is null) return;
+        try
+        {
+            await transaction.RollbackAsync(CancellationToken.None);
+        }
+        catch (Exception)
+        {
+            // A connection that already failed has nothing left to roll back.
+        }
+    }
+
+    private static bool IsUniqueViolation(DbUpdateException exception) =>
+        exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation };
 
     private async Task<ScanPlan> BuildPlanAsync(
         string actor, ProjectScanRequestDto request, bool apply, CancellationToken cancellationToken)
@@ -504,4 +550,11 @@ public class ProjectScanService : IProjectScanService
     private sealed record AppLabelLink(Guid ApplicationId, Guid LabelId);
 
     private sealed record PortPlan(string State, PortMapping? Existing, PortMapping? New);
+
+    private sealed record ApplyOutcome(ProjectScanResult? Result, ProjectScanAnswerDto? Answer, bool Retry)
+    {
+        public static ApplyOutcome Done(ProjectScanResult result) => new(result, null, false);
+
+        public static ApplyOutcome RetryWith(ProjectScanAnswerDto answer) => new(null, answer, true);
+    }
 }

@@ -57,6 +57,8 @@ public static class ProjectScanRequestRules
             if (name.Length > FieldLimits.Name) return $"A service name cannot exceed {FieldLimits.Name} characters.";
             if (!serviceNames.Add(name))
                 return $"Service '{name}' appears more than once in the scan.";
+            if ($"{project}-{name}".Length > FieldLimits.Short)
+                return $"Service '{name}' needs an application code longer than {FieldLimits.Short} characters.";
 
             var ports = service.Ports ?? [];
             var portNumbers = new HashSet<int>();
