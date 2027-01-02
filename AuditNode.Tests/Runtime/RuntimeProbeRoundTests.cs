@@ -144,6 +144,33 @@ public sealed class RuntimeProbeRoundTests
     }
 
     [Fact]
+    public async Task Status_change_moves_changed_at_to_the_round_that_saw_it()
+    {
+        await using var context = NewContext();
+        await using var listener = LocalListener.Closing();
+        await SeedAsync(context, "127.0.0.1", listener.Port, enabled: true);
+        var clock = new TestClock(Start);
+        var round = Round(context, clock, Allowed("127.0.0.1"));
+
+        await round.RunOnceAsync();
+        clock.Now = Start.AddSeconds(30);
+        await listener.DisposeAsync();
+        await round.RunOnceAsync();
+
+        var afterChange = await context.ProbeResults.SingleAsync();
+        afterChange.Status.Should().Be(ProbeStatuses.Down);
+        afterChange.CheckedAt.Should().Be(Start.AddSeconds(30).UtcDateTime);
+        afterChange.ChangedAt.Should().Be(Start.AddSeconds(30).UtcDateTime);
+
+        clock.Now = Start.AddSeconds(90);
+        await round.RunOnceAsync();
+
+        var afterSameStatus = await context.ProbeResults.SingleAsync();
+        afterSameStatus.CheckedAt.Should().Be(Start.AddSeconds(90).UtcDateTime);
+        afterSameStatus.ChangedAt.Should().Be(Start.AddSeconds(30).UtcDateTime);
+    }
+
+    [Fact]
     public async Task History_older_than_the_window_is_pruned()
     {
         await using var context = NewContext();
